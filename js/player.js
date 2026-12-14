@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { WORLD_X, WORLD_Z } from './world.js';
 
 export const PLAYER_HALF = 0.3;
 export const PLAYER_HEIGHT = 1.8;
@@ -16,6 +17,8 @@ export class Player {
     this.world = world;
     this.pos = new THREE.Vector3();
     this.vel = new THREE.Vector3();
+    this.kbX = 0; // knockback velocity (decays in _step)
+    this.kbZ = 0;
     this.yaw = Math.PI;
     this.pitch = -0.1;
     this.fly = false;
@@ -47,12 +50,21 @@ export class Player {
   }
 
   spawn() {
-    const cx = this.world.spawn?.x ?? 48;
-    const cz = this.world.spawn?.z ?? 48;
-    const ix = Math.floor(cx);
-    const iz = Math.floor(cz);
+    const cx = this.world.spawn?.x ?? Math.floor(WORLD_X / 2);
+    const cz = this.world.spawn?.z ?? Math.floor(WORLD_Z / 2);
+    const ix = Math.max(0, Math.min(WORLD_X - 1, Math.floor(cx)));
+    const iz = Math.max(0, Math.min(WORLD_Z - 1, Math.floor(cz)));
     this.pos.set(ix + 0.5, this.world.heightAt(ix, iz) + 1.01, iz + 0.5);
     this.vel.set(0, 0, 0);
+  }
+
+  // Minecraft-style knockback: horizontal impulse (blocks/sec) that decays
+  // in _step on top of movement, plus a vertical pop.
+  applyKnockback(dx, dz, power = 8, vy = 5.5) {
+    const len = Math.hypot(dx, dz) || 1;
+    this.kbX = (dx / len) * power;
+    this.kbZ = (dz / len) * power;
+    if (vy) this.vel.y = Math.max(this.vel.y, vy);
   }
 
   update(dt) {
@@ -93,6 +105,16 @@ export class Player {
       const t = 1 - Math.exp(-ACCEL * dt);
       this.vel.x += (wx * speed - this.vel.x) * t;
       this.vel.z += (wz * speed - this.vel.z) * t;
+    }
+
+    // Knockback: separate decaying velocity added on top of movement (so it
+    // survives the ground input overwrite above), stronger friction grounded.
+    if (this.kbX || this.kbZ) {
+      this.vel.x += this.kbX;
+      this.vel.z += this.kbZ;
+      const decay = Math.exp(-(this.onGround ? 6 : 1.5) * dt);
+      this.kbX *= decay;
+      this.kbZ *= decay;
     }
 
     if (this.fly) {
@@ -145,9 +167,11 @@ export class Player {
       }
     }
 
-    this.pos.x = Math.max(1, Math.min(95, this.pos.x));
-    this.pos.z = Math.max(1, Math.min(95, this.pos.z));
-    this.pos.y = Math.max(1, this.pos.y);
+    this.pos.x = Math.max(1, Math.min(WORLD_X - 1, this.pos.x));
+    this.pos.z = Math.max(1, Math.min(WORLD_Z - 1, this.pos.z));
+    // Allow falling below the world (void death in BedWars/Bridge);
+    // only stop the fall far below so the position stays finite.
+    this.pos.y = Math.max(-20, this.pos.y);
 
     this.camera.position.set(this.pos.x, this.pos.y + EYE_HEIGHT, this.pos.z);
     this.camera.rotation.set(this.pitch, this.yaw, 0);

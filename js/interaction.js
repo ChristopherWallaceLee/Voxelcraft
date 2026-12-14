@@ -15,6 +15,113 @@ function component(v, axis, index) {
   return v[axis];
 }
 
+// Generate 10 procedural crack textures (16x16) for breaking stages 0-9
+function generateCrackTextures() {
+  const textures = [];
+  const size = 16;
+
+  for (let stage = 0; stage < 10; stage++) {
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+
+    // Clear transparent
+    ctx.clearRect(0, 0, size, size);
+
+    // Seed based on stage for deterministic but varied cracks
+    let seed = stage * 97 + 12345;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    };
+
+    // Number of crack lines increases with stage
+    const numCracks = Math.max(1, Math.floor((stage + 1) * 1.5));
+    const darkness = 0.3 + (stage / 9) * 0.6; // 0.3 to 0.9 alpha
+
+    for (let c = 0; c < numCracks; c++) {
+      ctx.beginPath();
+      // Start from a random edge
+      const startEdge = Math.floor(rand() * 4);
+      let x, y;
+      switch (startEdge) {
+        case 0: x = rand() * size; y = 0; break;
+        case 1: x = size; y = rand() * size; break;
+        case 2: x = rand() * size; y = size; break;
+        default: x = 0; y = rand() * size;
+      }
+      ctx.moveTo(x, y);
+
+      // Random walk for crack
+      const steps = 3 + Math.floor(rand() * 4 + stage * 0.5);
+      for (let s = 0; s < steps; s++) {
+        const angle = rand() * Math.PI * 2;
+        const length = 2 + rand() * 4;
+        x += Math.cos(angle) * length;
+        y += Math.sin(angle) * length;
+        // Clamp to canvas with slight overflow for tiling
+        x = Math.max(-2, Math.min(size + 2, x));
+        y = Math.max(-2, Math.min(size + 2, y));
+        ctx.lineTo(x, y);
+
+        // Occasional branch
+        if (rand() < 0.15 + stage * 0.03) {
+          const bx = x + (rand() - 0.5) * 3;
+          const by = y + (rand() - 0.5) * 3;
+          ctx.moveTo(bx, by);
+          ctx.lineTo(x, y);
+          ctx.moveTo(x, y);
+        }
+      }
+
+      ctx.strokeStyle = `rgba(0, 0, 0, ${darkness})`;
+      ctx.lineWidth = 1 + Math.floor(stage / 3);
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+    }
+
+    // Add some noise speckles at higher stages
+    if (stage >= 5) {
+      const speckles = (stage - 4) * 3;
+      for (let s = 0; s < speckles; s++) {
+        const sx = rand() * size;
+        const sy = rand() * size;
+        const r = 0.5 + rand() * 1.5;
+        ctx.beginPath();
+        ctx.arc(sx, sy, r, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(0, 0, 0, ${darkness * 0.6})`;
+        ctx.fill();
+      }
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.magFilter = THREE.NearestFilter;
+    tex.minFilter = THREE.NearestFilter;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    textures.push(tex);
+  }
+
+  return textures;
+}
+
+// Fallback colors for block IDs when no tile texture callback provided
+const BLOCK_COLORS = {
+  [BLOCK.STONE]: 0x808080,
+  [BLOCK.DIRT]: 0x5D4037,
+  [BLOCK.GRASS_BLOCK]: 0x6B8E23,
+  [BLOCK.COBBLESTONE]: 0x6E6E6E,
+  [BLOCK.PLANKS]: 0xDEB887,
+  [BLOCK.SAND]: 0xF4E4BC,
+  [BLOCK.GRAVEL]: 0x7D7D7D,
+  [BLOCK.LOG]: 0x8B4513,
+  [BLOCK.LEAVES]: 0x228B22,
+  [BLOCK.GLASS]: 0x87CEEB,
+  [BLOCK.BEDROCK]: 0x1a1a1a,
+};
+
 export class Interaction {
   constructor(world, camera, scene, opts = {}) {
     this.world = world;
@@ -25,20 +132,48 @@ export class Interaction {
     this.maxDist = this.opts.maxDist ?? 6;
     this.current = null;
 
-    this.highlight = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1.002, 1.002, 1.002)), new THREE.LineBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.6 }));
+    this.highlight = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(1.002, 1.002, 1.002)),
+      new THREE.LineBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.6 })
+    );
     this.highlight.visible = false;
     if (scene && typeof scene.add === 'function') scene.add(this.highlight);
 
     this._tmpDir = new THREE.Vector3();
 
+    // Breaking state
+    this._breaking = {
+      target: null,        // {x,y,z,id}
+      progress: 0,         // 0..1
+      breakTime: 0,        // total seconds needed
+      crackMesh: null,     // THREE.Mesh for crack overlay
+      active: false,
+    };
+
+    // Crack textures (generated once)
+    this._crackTextures = generateCrackTextures();
+    this._crackMaterial = new THREE.MeshBasicMaterial({
+      map: this._crackTextures[0],
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this._crackGeometry = new THREE.BoxGeometry(1.002, 1.002, 1.002);
+
+    // Particles
+    this._particles = [];
+    this._maxParticles = 200;
+
+    // Mouse state
+    this._mouseDown = false;
+
     this._onMouseDown = (event) => {
       if (typeof document === 'undefined' || document.pointerLockElement == null) return;
       if (!event) return;
       if (event.button === 0) {
-        this.breakBlock();
+        this._mouseDown = true;
+        this._startBreaking();
       } else if (event.button === 2) {
-        // Right-clicking a usable block (lever, button, comparator) uses it
-        // instead of placing — Minecraft-style.
         if (this.current && BLOCK_DEFS[this.current.id]?.usable && typeof this.opts?.onUseBlock === 'function') {
           this.opts.onUseBlock(this.current.x, this.current.y, this.current.z, this.current.id);
         } else {
@@ -54,6 +189,14 @@ export class Interaction {
       }
     };
 
+    this._onMouseUp = (event) => {
+      if (!event) return;
+      if (event.button === 0) {
+        this._mouseDown = false;
+        this._cancelBreaking();
+      }
+    };
+
     this._onContextMenu = (event) => {
       if (typeof document === 'undefined') return;
       if (document.pointerLockElement != null && event && typeof event.preventDefault === 'function') {
@@ -63,6 +206,7 @@ export class Interaction {
 
     if (typeof document !== 'undefined') {
       document.addEventListener('mousedown', this._onMouseDown);
+      document.addEventListener('mouseup', this._onMouseUp);
       document.addEventListener('contextmenu', this._onContextMenu);
     }
   }
@@ -72,6 +216,174 @@ export class Interaction {
       return this.world?.getBlock(x, y, z);
     } catch {
       return BLOCK.AIR;
+    }
+  }
+
+  _getHardness(id) {
+    const def = BLOCK_DEFS[id];
+    if (!def) return 0.75;
+    if (def.unbreakable || def.hardness === Infinity) return Infinity;
+    return def.hardness ?? 0.75;
+  }
+
+  _getBreakSpeed() {
+    if (typeof this.opts.getBreakSpeed === 'function') {
+      return this.opts.getBreakSpeed();
+    }
+    return this.opts.breakSpeedMul ?? 1;
+  }
+
+  _startBreaking() {
+    if (!this.current) return;
+
+    // Check melee hook
+    if (typeof this.opts.onAttack === 'function' && this.opts.onAttack() === true) {
+      return;
+    }
+
+    const id = this.current.id;
+    const hardness = this._getHardness(id);
+
+    if (hardness === Infinity) {
+      // Unbreakable (bedrock) - visual feedback but no progress
+      this._breaking.active = false;
+      return;
+    }
+
+    const breakSpeed = this._getBreakSpeed();
+    const breakTime = hardness / breakSpeed;
+
+    // Create crack overlay mesh if needed
+    if (!this._breaking.crackMesh) {
+      this._breaking.crackMesh = new THREE.Mesh(this._crackGeometry, this._crackMaterial);
+      this._breaking.crackMesh.visible = false;
+      if (this.scene && typeof this.scene.add === 'function') {
+        this.scene.add(this._breaking.crackMesh);
+      }
+    }
+
+    this._breaking.target = { x: this.current.x, y: this.current.y, z: this.current.z, id };
+    this._breaking.progress = 0;
+    this._breaking.breakTime = breakTime;
+    this._breaking.active = true;
+
+    // Position crack mesh
+    this._breaking.crackMesh.position.set(
+      this.current.x + 0.5,
+      this.current.y + 0.5,
+      this.current.z + 0.5
+    );
+    this._breaking.crackMesh.visible = true;
+    this._updateCrackStage(0);
+  }
+
+  _cancelBreaking() {
+    this._breaking.active = false;
+    this._breaking.target = null;
+    this._breaking.progress = 0;
+    if (this._breaking.crackMesh) {
+      this._breaking.crackMesh.visible = false;
+    }
+  }
+
+  _updateCrackStage(progress) {
+    if (!this._breaking.crackMesh) return;
+    const stage = Math.min(9, Math.floor(progress * 10));
+    this._breaking.crackMesh.material.map = this._crackTextures[stage];
+    this._breaking.crackMesh.material.needsUpdate = true;
+
+    // Slight jitter at high progress
+    if (progress > 0.7) {
+      const jitter = (progress - 0.7) * 0.02;
+      this._breaking.crackMesh.position.x += (Math.random() - 0.5) * jitter;
+      this._breaking.crackMesh.position.y += (Math.random() - 0.5) * jitter;
+      this._breaking.crackMesh.position.z += (Math.random() - 0.5) * jitter;
+    }
+  }
+
+  _spawnBreakParticles(x, y, z, id) {
+    const count = 24;
+    const centerX = x + 0.5;
+    const centerY = y + 0.5;
+    const centerZ = z + 0.5;
+
+    // Get tile texture if callback provided
+    let particleTexture = null;
+    let particleColor = BLOCK_COLORS[id] ?? 0xffffff;
+    if (typeof this.opts.getTileTexture === 'function') {
+      particleTexture = this.opts.getTileTexture(id);
+    }
+
+    for (let i = 0; i < count; i++) {
+      if (this._particles.length >= this._maxParticles) break;
+
+      const size = 0.07 + Math.random() * 0.05;
+      const geometry = new THREE.BoxGeometry(size, size, size);
+
+      let material;
+      if (particleTexture) {
+        material = new THREE.MeshBasicMaterial({
+          map: particleTexture,
+          transparent: true,
+          depthWrite: false,
+        });
+      } else {
+        material = new THREE.MeshBasicMaterial({
+          color: particleColor,
+          transparent: true,
+          opacity: 0.9,
+        });
+      }
+
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.position.set(centerX, centerY, centerZ);
+
+      // Random velocity
+      const speed = 2 + Math.random() * 4;
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(2 * Math.random() - 1);
+      mesh.userData.velocity = new THREE.Vector3(
+        speed * Math.sin(phi) * Math.cos(theta),
+        speed * Math.sin(phi) * Math.sin(theta) + 1, // upward bias
+        speed * Math.cos(phi)
+      );
+      mesh.userData.life = 0.5 + Math.random() * 0.3; // 0.5-0.8s
+      mesh.userData.maxLife = mesh.userData.life;
+
+      this.scene.add(mesh);
+      this._particles.push(mesh);
+    }
+  }
+
+  _updateParticles(dt) {
+    const gravity = -9.8;
+    for (let i = this._particles.length - 1; i >= 0; i--) {
+      const p = this._particles[i];
+      p.userData.life -= dt;
+      if (p.userData.life <= 0) {
+        this.scene.remove(p);
+        p.geometry.dispose();
+        if (Array.isArray(p.material)) {
+          p.material.forEach(m => m.dispose());
+        } else {
+          p.material.dispose();
+        }
+        this._particles.splice(i, 1);
+        continue;
+      }
+
+      // Physics
+      p.userData.velocity.y += gravity * dt;
+      p.position.addScaledVector(p.userData.velocity, dt);
+
+      // Fade out
+      const lifeRatio = p.userData.life / p.userData.maxLife;
+      if (p.material.map) {
+        p.material.opacity = lifeRatio;
+      } else {
+        p.material.opacity = 0.9 * lifeRatio;
+      }
+      p.material.transparent = true;
     }
   }
 
@@ -109,40 +421,23 @@ export class Interaction {
     const tDeltaY = stepY !== 0 ? Math.abs(1 / dy) : Infinity;
     const tDeltaZ = stepZ !== 0 ? Math.abs(1 / dz) : Infinity;
 
-    // Distance to the first voxel boundary on each axis. When the origin
-    // lies exactly on a boundary and the ray heads negative, this is 0,
-    // so the neighbouring voxel is correctly entered at dist 0 on the
-    // first step instead of being skipped.
     let tMaxX = stepX > 0 ? (x + 1 - ox) * tDeltaX : stepX < 0 ? (ox - x) * tDeltaX : Infinity;
     let tMaxY = stepY > 0 ? (y + 1 - oy) * tDeltaY : stepY < 0 ? (oy - y) * tDeltaY : Infinity;
     let tMaxZ = stepZ > 0 ? (z + 1 - oz) * tDeltaZ : stepZ < 0 ? (oz - z) * tDeltaZ : Infinity;
 
-    // Starting inside a solid block: report that voxel at dist 0, with
-    // the face normal taken from the dominant ray axis (pointing back
-    // toward the ray origin side).
     const startId = this._getBlock(x, y, z);
     if (isTargetable(startId)) {
-      let nx = 0;
-      let ny = 0;
-      let nz = 0;
-      const adx = Math.abs(dx);
-      const ady = Math.abs(dy);
-      const adz = Math.abs(dz);
+      let nx = 0, ny = 0, nz = 0;
+      const adx = Math.abs(dx), ady = Math.abs(dy), adz = Math.abs(dz);
       if (adx >= ady && adx >= adz) nx = -stepX;
       else if (ady >= adz) ny = -stepY;
       else nz = -stepZ;
       return { x, y, z, nx, ny, nz, id: startId, dist: 0 };
     }
 
-    let nx = 0;
-    let ny = 0;
-    let nz = 0;
+    let nx = 0, ny = 0, nz = 0;
     let t = 0;
 
-    // With a normalised direction, the number of voxel entries up to
-    // `limit` is bounded by limit*(|dx|+|dy|+|dz|)+3 <= limit*sqrt(3)+3,
-    // so limit*3+16 is a safe cap that also prevents an unbounded loop
-    // for a non-finite limit.
     const maxSteps = Number.isFinite(limit) ? Math.max(16, Math.ceil(limit * 3) + 16) : 10000;
 
     for (let i = 0; i < maxSteps; i++) {
@@ -150,23 +445,17 @@ export class Interaction {
         x += stepX;
         t = tMaxX;
         tMaxX += tDeltaX;
-        nx = -stepX;
-        ny = 0;
-        nz = 0;
+        nx = -stepX; ny = 0; nz = 0;
       } else if (tMaxY <= tMaxZ) {
         y += stepY;
         t = tMaxY;
         tMaxY += tDeltaY;
-        nx = 0;
-        ny = -stepY;
-        nz = 0;
+        nx = 0; ny = -stepY; nz = 0;
       } else {
         z += stepZ;
         t = tMaxZ;
         tMaxZ += tDeltaZ;
-        nx = 0;
-        ny = 0;
-        nz = -stepZ;
+        nx = 0; ny = 0; nz = -stepZ;
       }
 
       if (t > limit) return null;
@@ -179,10 +468,12 @@ export class Interaction {
     return null;
   }
 
-  update() {
+  update(dt = 1/60) {
     if (!this.camera) {
       this.current = null;
       if (this.highlight) this.highlight.visible = false;
+      this._cancelBreaking();
+      this._updateParticles(dt);
       return null;
     }
 
@@ -193,13 +484,9 @@ export class Interaction {
     if (typeof this.camera.getWorldDirection === 'function') {
       dir = this.camera.getWorldDirection(this._tmpDir);
     }
-    // Some cameras/mocks write into the target and return nothing (or
-    // return it); fall back to the temp vector in that case.
     if (dir == null || (!Array.isArray(dir) && (typeof dir.x !== 'number' && typeof dir[0] !== 'number'))) {
       dir = this._tmpDir;
     }
-    // Fall back to the player direction only if the camera gave no
-    // usable direction at all.
     const dirLenSq = Math.hypot(component(dir, 'x', 0) || 0, component(dir, 'y', 1) || 0, component(dir, 'z', 2) || 0);
     if (!(dirLenSq > 0) && typeof player?.getDirection === 'function') {
       dir = player.getDirection();
@@ -208,6 +495,8 @@ export class Interaction {
     if (!origin) {
       this.current = null;
       if (this.highlight) this.highlight.visible = false;
+      this._cancelBreaking();
+      this._updateParticles(dt);
       return null;
     }
 
@@ -220,22 +509,53 @@ export class Interaction {
     } else if (this.highlight) {
       this.highlight.visible = false;
     }
+
+    // Handle breaking progress
+    if (this._breaking.active && this._mouseDown) {
+      // Check if target block changed or lost
+      if (!this.current ||
+          this.current.x !== this._breaking.target.x ||
+          this.current.y !== this._breaking.target.y ||
+          this.current.z !== this._breaking.target.z ||
+          this.current.id !== this._breaking.target.id) {
+        this._cancelBreaking();
+      } else {
+        this._breaking.progress += dt / this._breaking.breakTime;
+        if (this._breaking.progress >= 1) {
+          // Break complete
+          const { x, y, z, id } = this._breaking.target;
+          this.world.setBlock(x, y, z, BLOCK.AIR);
+          this._spawnBreakParticles(x, y, z, id);
+          if (typeof this.opts?.onEdit === 'function') this.opts.onEdit();
+          this._cancelBreaking();
+        } else {
+          this._updateCrackStage(this._breaking.progress);
+        }
+      }
+    } else if (this._breaking.active && !this._mouseDown) {
+      this._cancelBreaking();
+    }
+
+    this._updateParticles(dt);
     return this.current;
   }
 
   breakBlock() {
     if (!this.current) return false;
     if (this.current.id === BLOCK.BEDROCK) return false;
-    this.world.setBlock(this.current.x, this.current.y, this.current.z, BLOCK.AIR);
+
+    const { x, y, z, id } = this.current;
+    this.world.setBlock(x, y, z, BLOCK.AIR);
+    this._spawnBreakParticles(x, y, z, id);
     if (typeof this.opts?.onEdit === 'function') this.opts.onEdit();
     return true;
   }
 
   placeBlock(id) {
     if (!this.current || !id) return false;
-    // Directional blocks (piston, repeater, ...) face the way you look.
     let placedId = id;
     const def = BLOCK_DEFS[id];
+    if (def?.item) return false; // swords etc. are held, never placed
     if (def?.facing) {
       let dirIdx = null;
       if (typeof this.opts?.getFacingDir6 === 'function') {
@@ -267,10 +587,24 @@ export class Interaction {
   dispose() {
     if (typeof document !== 'undefined') {
       document.removeEventListener('mousedown', this._onMouseDown);
+      document.removeEventListener('mouseup', this._onMouseUp);
       document.removeEventListener('contextmenu', this._onContextMenu);
     }
     if (this.scene && typeof this.scene.remove === 'function') {
       this.scene.remove(this.highlight);
+      if (this._breaking.crackMesh) {
+        this.scene.remove(this._breaking.crackMesh);
+      }
+      // Clean up particles
+      for (const p of this._particles) {
+        this.scene.remove(p);
+        p.geometry.dispose();
+        if (Array.isArray(p.material)) {
+          p.material.forEach(m => m.dispose());
+        } else {
+          p.material.dispose();
+        }
+      }
     }
     if (this.highlight) {
       this.highlight.visible = false;
@@ -286,6 +620,15 @@ export class Interaction {
         material.dispose();
       }
     }
+    if (this._breaking.crackMesh) {
+      this._breaking.crackMesh.geometry.dispose();
+    }
+    this._crackGeometry.dispose();
+    this._crackMaterial.dispose();
+    for (const tex of this._crackTextures) {
+      tex.dispose();
+    }
+    this._particles = [];
     this.current = null;
   }
 }

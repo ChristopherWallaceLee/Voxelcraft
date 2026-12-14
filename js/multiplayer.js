@@ -78,6 +78,8 @@ export class Multiplayer {
     this.onDisconnect = null; // () => void
     this.onChat = null;       // (name, text) => void
     this.onRedstate = null;   // (msg) => void, comparator mode sync
+    this.onEvent = null;      // (type,data) => void
+    this.events = [];         // last 50 events [{type,data}]
   }
 
   // Connect (with retries while a sleeping free host spins up) and resolve
@@ -150,6 +152,8 @@ export class Multiplayer {
         this.onChat?.(msg.name, msg.text);
       } else if (msg.t === 'redstate') {
         this.onRedstate?.(msg);
+      } else if (msg.t === 'event') {
+        this.onEvent?.(msg.type, msg.data);
       }
     };
     ws.onclose = () => {
@@ -205,6 +209,15 @@ export class Multiplayer {
   sendRedstateKind(kind, x, y, z, mode) {
     if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     this.ws.send(JSON.stringify({ t: 'redstate', kind, x, y, z, mode }));
+  }
+
+  sendEvent(type, data) {
+    if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    const msg = { t: 'event', type, data };
+    this.ws.send(JSON.stringify(msg));
+    // store locally for catch-up
+    this.events.push(msg);
+    if (this.events.length > 200) this.events.shift();
   }
 
   sendEdit(x, y, z, id) {

@@ -58,10 +58,29 @@ export const TILE_NAMES = [
   'piston_bottom',
   'comparator_on',
   'observer_back',
+  // BedWars / The Bridge / larger structures
+  'sandstone',
+  'obsidian',
+  'wool_red',
+  'wool_blue',
+  'wool_green',
+  'wool_yellow',
+  'wool_white',
+  'bed_red',
+  'bed_blue',
+  'bed_green',
+  'bed_yellow',
+  'portal',
+  'gen_iron',
+  'gen_gold',
+  'gen_diamond',
+  'gen_emerald',
+  'shop',
+  'diamond_sword',
 ];
 
 export const ATLAS_COLS = 8;
-export const ATLAS_ROWS = 6;
+export const ATLAS_ROWS = 9;
 export const TILE_PX = 64;
 
 const SRC_PX = 16; // pixel-art resolution each tile is authored at
@@ -728,6 +747,140 @@ function torchHeadPainter(on) {
 const drawTorchHead = torchHeadPainter(true);
 const drawTorchHeadOff = torchHeadPainter(false);
 
+// --- BedWars / The Bridge painters -----------------------------------------
+function drawSandstone(px, rng) {
+  // Pale sandy stone with brick-like horizontal lines + offset joints.
+  fillNoise(px, rng, ['#dbd3a0', '#d6cb92', '#e2d9ab', '#cfc186', '#e6deb2', '#d9cf9c']);
+  for (let y = 0; y < SRC_PX; y++) {
+    const band = Math.floor(y / 4);
+    const jointX = band % 2 === 1 ? 4 : 12;
+    for (let x = 0; x < SRC_PX; x++) {
+      if (y % 4 === 3 || x === jointX) {
+        px(x, y, pick(rng, ['#b3a678', '#aa9e70', '#baae80']));
+      }
+    }
+  }
+  for (let i = 0; i < 14; i++) {
+    px(Math.floor(rng() * SRC_PX), Math.floor(rng() * SRC_PX), pick(rng, ['#c6b982', '#efe6bb']));
+  }
+}
+function drawObsidian(px, rng) {
+  // Very dark purple noise with occasional violet flecks.
+  fillNoise(px, rng, ['#17102a', '#1d1433', '#120c22', '#241740', '#1a122e', '#211537']);
+  for (let i = 0; i < 20; i++) {
+    px(Math.floor(rng() * SRC_PX), Math.floor(rng() * SRC_PX), pick(rng, ['#3a2563', '#2e1c52', '#452d75']));
+  }
+}
+function woolPainter(palette, dark) {
+  return (px, rng) => {
+    // Noisy wool colour with horizontal banding every 4 rows.
+    for (let y = 0; y < SRC_PX; y++) {
+      for (let x = 0; x < SRC_PX; x++) {
+        if (y % 4 === 3) px(x, y, pick(rng, dark));
+        else px(x, y, pick(rng, palette));
+      }
+    }
+    for (let i = 0; i < 12; i++) {
+      px(Math.floor(rng() * SRC_PX), Math.floor(rng() * SRC_PX), pick(rng, palette));
+    }
+  };
+}
+const drawWoolRed = woolPainter(['#c0392b', '#b03024', '#d14436', '#a92c21', '#cb4033'], ['#8f241a', '#96271b']);
+const drawWoolBlue = woolPainter(['#2f5fd0', '#2a55c0', '#3a72e8', '#274fae', '#3568dd'], ['#1d3a85', '#21408f']);
+const drawWoolGreen = woolPainter(['#3c9a3c', '#348a34', '#48a848', '#2e7d2e', '#409e40'], ['#256b25', '#2a752a']);
+const drawWoolYellow = woolPainter(['#e8c832', '#d9b828', '#f2d24d', '#cfa820', '#eccd3c'], ['#b08e18', '#be9c1e']);
+const drawWoolWhite = woolPainter(['#ececec', '#e2e2e2', '#f4f4f4', '#dcdcdc', '#e8e8e8'], ['#c2c2c2', '#cbcbcb']);
+function bedPainter(palette, dark) {
+  return (px, rng) => {
+    // Coloured blanket with a white pillow stripe at the top.
+    fillNoise(px, rng, palette);
+    for (let y = 2; y <= 4; y++) {
+      for (let x = 2; x <= 13; x++) px(x, y, pick(rng, ['#f2f2f2', '#e8e8e8', '#ffffff', '#e0e0e0']));
+    }
+    rect(px, 2, 5, 13, 5, pick(rng, dark)); // seam below pillow
+    rect(px, 0, 14, 15, 15, pick(rng, dark)); // blanket foot shade
+    rect(px, 0, 0, 15, 0, pick(rng, dark));
+    for (let i = 0; i < 10; i++) {
+      px(1 + Math.floor(rng() * 14), 7 + Math.floor(rng() * 6), pick(rng, palette));
+    }
+  };
+}
+const drawBedRed = bedPainter(['#c0392b', '#b03024', '#d14436', '#a92c21'], ['#8f241a', '#7d1f16']);
+const drawBedBlue = bedPainter(['#2f5fd0', '#2a55c0', '#3a72e8', '#274fae'], ['#1d3a85', '#1a346f']);
+const drawBedGreen = bedPainter(['#3c9a3c', '#348a34', '#48a848', '#2e7d2e'], ['#256b25', '#1f5c1f']);
+const drawBedYellow = bedPainter(['#e8c832', '#d9b828', '#f2d24d', '#cfa820'], ['#b08e18', '#9c7c14']);
+function drawPortal(px, rng) {
+  // Purple swirl noise: brightness follows a sine swirl around the centre.
+  for (let y = 0; y < SRC_PX; y++) {
+    for (let x = 0; x < SRC_PX; x++) {
+      const dx = x - 7.5, dy = y - 7.5;
+      const swirl = Math.sin(Math.sqrt(dx * dx + dy * dy) * 1.4 - Math.atan2(dy, dx) * 2);
+      const r = rng();
+      if (r < 0.06) px(x, y, pick(rng, ['#e8b6ff', '#d9a0ff']));
+      else if (swirl > 0.55) px(x, y, pick(rng, ['#9d4edd', '#a85ee8', '#8e44ce']));
+      else if (swirl < -0.55) px(x, y, pick(rng, ['#3c096c', '#4a0e85', '#32085e']));
+      else px(x, y, pick(rng, ['#6a1fb5', '#721fc2', '#5f1aa3', '#7b2cbf']));
+    }
+  }
+}
+function genPainter(gem, gemLight, gemDark) {
+  return (px, rng) => {
+    // Dark metal machine with a coloured gem/icon in the centre.
+    fillNoise(px, rng, ['#3a3f44', '#2f343a', '#454b52', '#383e45', '#33383e']);
+    rect(px, 0, 0, 15, 0, '#6a7078'); rect(px, 0, 15, 15, 15, '#1d2126');
+    rect(px, 0, 0, 0, 15, '#565d64'); rect(px, 15, 0, 15, 15, '#23262b');
+    rect(px, 3, 3, 12, 12, '#22262b');
+    rect(px, 4, 4, 11, 11, '#2c3036');
+    // Diamond/gem/ingot centre.
+    for (let y = 4; y <= 11; y++) {
+      for (let x = 4; x <= 11; x++) {
+        if (Math.abs(x - 7.5) + Math.abs(y - 7.5) <= 4) {
+          px(x, y, pick(rng, gem));
+        }
+      }
+    }
+    px(6, 5, gemLight); px(6, 6, gemLight); px(7, 5, gemLight);
+    px(9, 10, gemDark); px(10, 9, gemDark); px(9, 9, gemDark);
+    rect(px, 5, 7, 10, 7, gemDark);
+    // Corner rivets.
+    for (const [rx, ry] of [[1, 1], [14, 1], [1, 14], [14, 14]]) px(rx, ry, '#9aa0a8');
+  };
+}
+const drawGenIron = genPainter(['#d8d8d8', '#c8c8c8', '#e6e6e6', '#bdbdbd'], '#ffffff', '#909090');
+const drawGenGold = genPainter(['#f7d038', '#eec11f', '#ffe066', '#e0b010'], '#fff3b0', '#b8860b');
+const drawGenDiamond = genPainter(['#4fe3e0', '#35cfd5', '#7df0ea', '#27b8bf'], '#c8fffc', '#178a94');
+const drawGenEmerald = genPainter(['#2ecc71', '#24b263', '#4fe08f', '#1d9e57'], '#b8ffd2', '#147a42');
+function drawShop(px, rng) {
+  // Brown wooden counter with an emerald sign.
+  fillNoise(px, rng, ['#8a5f3c', '#795232', '#96683f', '#6e4a2f', '#825a38']);
+  for (const y of [3, 7, 11]) rect(px, 0, y, 15, y, '#5d3f28');
+  rect(px, 0, 12, 15, 12, '#c49c63'); // counter top edge
+  rect(px, 0, 13, 15, 15, '#4e3421');
+  rect(px, 0, 15, 15, 15, '#3a2817');
+  // Emerald sign hanging in the middle.
+  rect(px, 4, 2, 11, 7, '#17663a');
+  rect(px, 5, 3, 10, 6, '#2ecc71');
+  rect(px, 5, 3, 10, 3, '#57d98d');
+  px(7, 4, '#0e4d2a'); px(8, 5, '#0e4d2a'); px(7, 5, '#b8ffd2'); px(8, 4, '#b8ffd2');
+  px(4, 2, '#3a2817'); px(11, 2, '#3a2817');
+  for (let i = 0; i < 8; i++) {
+    px(Math.floor(rng() * SRC_PX), 8 + Math.floor(rng() * 4), pick(rng, ['#a87e57', '#6e4a2f']));
+  }
+}
+
+function drawDiamondSword(px, rng) {
+  // Diagonal cyan blade (bottom-left handle to top-right tip), gold guard.
+  for (let i = 0; i < 11; i++) {
+    const x = 4 + i, y = 11 - i;
+    const blade = i > 8 ? '#8ffcf2' : (i % 2 ? '#3fdcd6' : '#5ff2e0');
+    px(x, y, blade); px(x + 1, y, blade); px(x, y - 1, blade); px(x + 1, y - 1, blade);
+  }
+  px(13, 1, '#d8fffb'); px(14, 2, '#8ffcf2'); // tip
+  rect(px, 3, 10, 6, 12, '#6b4a2a');           // handle grip (under blade start)
+  rect(px, 5, 9, 7, 11, '#c9a227');            // gold guard
+  rect(px, 2, 12, 4, 14, '#7a5a32');           // pommel end
+}
+
 const PAINTERS = {
   grass_top: drawGrassTop,
   grass_side: drawGrassSide,
@@ -755,6 +908,7 @@ const PAINTERS = {
   comparator_on: drawComparatorOn,
   piston_bottom: drawPistonBottom,
   observer_back: drawObserverBack,
+  diamond_sword: drawDiamondSword,
   piston_side: drawPistonSide,
   piston_front: drawPistonFront,
   piston_head: drawPistonHead,
@@ -776,6 +930,23 @@ const PAINTERS = {
   slime: drawSlime,
   torch_head: drawTorchHead,
   torch_head_off: drawTorchHeadOff,
+  sandstone: drawSandstone,
+  obsidian: drawObsidian,
+  wool_red: drawWoolRed,
+  wool_blue: drawWoolBlue,
+  wool_green: drawWoolGreen,
+  wool_yellow: drawWoolYellow,
+  wool_white: drawWoolWhite,
+  bed_red: drawBedRed,
+  bed_blue: drawBedBlue,
+  bed_green: drawBedGreen,
+  bed_yellow: drawBedYellow,
+  portal: drawPortal,
+  gen_iron: drawGenIron,
+  gen_gold: drawGenGold,
+  gen_diamond: drawGenDiamond,
+  gen_emerald: drawGenEmerald,
+  shop: drawShop,
 };
 
 // Paint one tile at its native 16x16 resolution onto a fresh transparent

@@ -19,6 +19,7 @@ import { Interaction } from "./interaction.js";
 import { Multiplayer, DEFAULT_WS_URL } from "./multiplayer.js";
 import { RedstoneEngine } from "./redstone.js";
 import { InventoryUI } from "./inventory.js";
+import { GameModes } from "./modes.js";
 
 // ------------------------------------------------------------
 // UI helpers
@@ -38,6 +39,8 @@ let applyingRemote = false;
 let mpPosTimer = 0;
 let lastWsUrl = null;
 let lastName = null;
+let gamemodes = null;
+let pendingArenaShift = 0;
 let redstone = null;
 let daySignal = 0;
 let chatting = false;
@@ -151,6 +154,30 @@ function getSeedFromURL() {
   return match ? decodeURIComponent(match[1]) : null;
 }
 let seed = getSeedFromURL();
+
+// Mode & bots resolution from URL or UI
+function getModeFromURL() {
+  const match = location.search.match(/[?&]mode=([^&]+)/i);
+  return match ? match[1].toLowerCase() : null;
+}
+function getBotsFromURL() {
+  const match = location.search.match(/[?&]bots=([^&]+)/i);
+  return match ? match[1] === '1' : null;
+}
+function resolveMode() {
+  return urlMode || ($('#mode-select')?.value || 'normal').toLowerCase();
+}
+function resolveBots() {
+  if (urlBots !== null) return urlBots;
+  const toggle = $('#bots-toggle');
+  return toggle ? toggle.checked : false;
+}
+const urlMode = getModeFromURL();
+const urlBots = getBotsFromURL();
+
+// Global mode state (resolved after menu mounts)
+let currentMode = urlMode || 'normal';
+let currentBots = urlBots !== null ? urlBots : false;
 if (!seed) {
   const inputVal = $("#seed-input")?.value?.trim();
   seed = inputVal || Math.random().toString(36).substring(2, 10);
@@ -300,6 +327,8 @@ const interaction = new Interaction(world, camera, scene, {
   player,
   onEdit: saveSoon,
   onPick,
+  onAttack: () => gamemodes?.onAttack() ?? false,
+  getBreakSpeed: () => gamemodes?.breakSpeed?.() ?? 1,
   getSelectedBlock: () => hotbarBlocks[selectedSlot],
   getFacingDir: () => dirFromYaw(player.yaw),
   getFacingDir6: () => { const d = player.getDirection(); return dirFromLook(d.x, d.y, d.z); },
@@ -458,6 +487,34 @@ renderer.domElement.addEventListener("click", () => {
   if (started && !chatting && !inventoryOpen && !document.pointerLockElement) relockPointer();
 });
 
+// GameModes (BedWars / The Bridge): created lazily, started on Play, and
+// restarted after a multiplayer reconnect so the arena rebuilds cleanly.
+function ensureGameModes() {
+  if (gamemodes) return gamemodes;
+  gamemodes = new GameModes({
+    world, player, scene, camera, mp,
+    rawSetBlock: originalSetBlock,
+    sendEvent: (t, d) => mp?.sendEvent?.(t, d),
+    onChat: (n, t) => addChatMessage(n, t, false),
+    getHotbarBlocks: () => hotbarBlocks,
+    setHotbarSlot: (i, id) => { hotbarBlocks[i] = id; buildHotbar(); inventoryUI?.renderHotbarRow(); },
+    getSelectedSlot: () => selectedSlot,
+    selectSlot: (i) => selectSlot(i),
+    exitPointerLock: () => document.exitPointerLock?.(),
+    relockPointer: () => relockPointer(),
+  });
+  mp.onEvent = (t, d) => gamemodes?.onRemoteEvent?.(t, d);
+  return gamemodes;
+}
+function startCurrentMode(opts = {}) {
+  const mode = resolveMode();
+  currentMode = mode;
+  currentBots = resolveBots();
+  if (mode === "normal") return false;
+  ensureGameModes().start(mode, { bots: currentBots, initialShift: opts.initialShift || 0 });
+  return true;
+}
+
 // Connect to the relay, adopt its seed + catch-up edits, spawn in. Resolves
 // true on success, false when no relay URL is configured (single-player).
 async function connectMultiplayer() {
@@ -470,6 +527,7 @@ async function connectMultiplayer() {
   lastWsUrl = wsUrl;
   lastName = name;
   const welcome = await mp.connect(wsUrl, name);
+  pendingArenaShift = welcome.arenaShift || 0;
   seed = String(welcome.seed);
   world.generate(seedToInt(seed));
   if (redstone) redstone.rescan();
@@ -481,6 +539,8 @@ async function connectMultiplayer() {
   for (const c of welcome.chats || []) addChatMessage(c.name, c.text, false);
   mp.adoptPlayers(welcome.players);
   player.spawn();
+  for (const ev of welcome.events || []) gamemodes?.onRemoteEvent?.(ev.type, ev.data);
+  if (gamemodes?.isActive()) startCurrentMode({ initialShift: pendingArenaShift }); // rebuild arena cleanly on (re)connect
   return true;
 }
 
@@ -505,6 +565,7 @@ $("#play-btn").addEventListener("click", async (e) => {
   $("#menu").classList.add("hidden");
   $("#hud").classList.remove("hidden");
   started = true;
+  startCurrentMode({ initialShift: pendingArenaShift }); // no-op for Normal Minecraft
   renderer.domElement.requestPointerLock();
 });
 
@@ -520,7 +581,7 @@ $("#resume-btn").addEventListener("click", async () => {
 
 // Respawn
 $("#respawn-btn").addEventListener("click", () => {
-  player.spawn();
+  if (gamemodes?.isActive()) gamemodes.respawnLocal(); else player.spawn();
   $("#pause-menu").classList.add("hidden");
   started = true;
   renderer.domElement.requestPointerLock();
@@ -530,7 +591,8 @@ $("#respawn-btn").addEventListener("click", () => {
 $("#new-world-btn").addEventListener("click", () => {
   localStorage.removeItem("voxelcraft-save-v1");
   const newSeed = Math.random().toString(36).substring(2, 10);
-  location.href = location.pathname + "?seed=" + newSeed;
+  const m = resolveMode(), b = resolveBots();
+  location.href = location.pathname + "?seed=" + newSeed + (m !== "normal" ? "&mode=" + m + (b ? "&bots=1" : "") : "");
 });
 
 // Pointer‑lock exit → show pause menu
@@ -580,7 +642,8 @@ function animate() {
   updateDayCycle();
   updateClouds(dt);
   player.update(dt);
-  interaction.update();
+  if (gamemodes?.isActive()) gamemodes.update(dt);
+  interaction.update(dt);
   if (redstone) redstone.tick(dt);
 
   if (mp && mp.connected) {
@@ -612,7 +675,7 @@ function animate() {
     const mode = player.fly ? "Fly" : "Walk";
     const def = getBlockDef(hotbarBlocks[selectedSlot]);
     const playerCount = mp && mp.connected ? mp.players.size + 1 : 1;
-    const info = `FPS: ${window.__fps || ""} | X:${pos.x.toFixed(1)} Y:${pos.y.toFixed(1)} Z:${pos.z.toFixed(1)} | Seed:${seed} | Mode:${mode} | Block:${def.name} | Players:${playerCount}`;
+    const info = `FPS: ${window.__fps || ""} | X:${pos.x.toFixed(1)} Y:${pos.y.toFixed(1)} Z:${pos.z.toFixed(1)} | Seed:${seed} | Mode:${mode} | Game:${gamemodes?.isActive() ? resolveMode() : "Normal"} | Block:${def.name} | Players:${playerCount}`;
     $("#info").textContent = info;
     lastInfoUpdate = now;
   }

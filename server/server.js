@@ -8,7 +8,7 @@ const { WebSocketServer } = require('ws');
 
 const PORT = process.env.PORT || 3000;
 const MAX_PLAYERS = 20;
-const MAX_EDITS = 5000;
+const MAX_EDITS = 20000;
 
 const SEED = process.env.SEED && /^-?\d+$/.test(process.env.SEED)
   ? parseInt(process.env.SEED, 10)
@@ -18,6 +18,7 @@ let nextId = 1;
 const players = new Map(); // ws -> {id, name, pos|null}
 const edits = new Map();   // "x,y,z" -> {x,y,z,id} (insertion order = FIFO cap)
 const chatHistory = [];    // last 50 chat messages for late joiners
+const events = [];         // last 50 events [{type,data}]
 const redstates = new Map(); // "compMode:x,y,z" -> {t,kind,x,y,z,mode}
 
 const server = http.createServer((req, res) => {
@@ -60,6 +61,8 @@ wss.on('connection', (ws) => {
           .map(([, p]) => ({ id: p.id, name: p.name, pos: p.pos })),
         edits: [...edits.values()],
         chats: chatHistory,
+        events: [...events],
+        arenaShift: events.filter((ev) => ev.type === 'shift').length,
         redstates: [...redstates.values()],
       });
       broadcast({ t: 'join', id, name }, ws);
@@ -83,10 +86,18 @@ wss.on('connection', (ws) => {
       if (![x, y, z].every(Number.isInteger)) return;
       const modeOk = kind === 'repDelay' ? (mode >= 1 && mode <= 4) : (mode === 0 || mode === 1);
       if (!modeOk) return;
-      if (Math.abs(x) > 96 || Math.abs(z) > 96 || y < 0 || y > 47) return;
+      if (x < 0 || x > 159 || z < 0 || z > 159 || y < 0 || y > 63) return;
       const rec = { t: 'redstate', kind, x, y, z, mode };
       redstates.set(`${kind}:${x},${y},${z}`, rec);
       broadcast(rec, ws);
+    } else if (msg.t === 'event') {
+      const { type, data } = msg;
+      if (typeof type !== 'string' || type.length > 32) return;
+      if (data && typeof data !== 'object') return;
+      const ev = { t: 'event', type, data };
+      events.push(ev);
+      if (events.length > 200) events.shift();
+      broadcast(ev, ws);
     } else if (msg.t === 'pos') {
       const { x, y, z, yaw, pitch } = msg;
       if (![x, y, z, yaw, pitch].every(finite)) return;
@@ -96,7 +107,7 @@ wss.on('connection', (ws) => {
     } else if (msg.t === 'edit') {
       const { x, y, z, id } = msg;
       if (![x, y, z, id].every(Number.isInteger)) return;
-      if (id < 0 || id > 15 || Math.abs(x) > 96 || Math.abs(z) > 96 || y < 0 || y > 47) return;
+      if (id < 0 || id > 255 || x < 0 || x > 159 || z < 0 || z > 159 || y < 0 || y > 63) return;
       const key = `${x},${y},${z}`;
       edits.delete(key); // re-insert to refresh FIFO order
       edits.set(key, { x, y, z, id });

@@ -58,6 +58,24 @@ export const BLOCK = {
   COMPARATOR_ON_E: 71,
   COMPARATOR_ON_S: 72,
   COMPARATOR_ON_W: 73,
+  // --- BedWars / The Bridge / larger structures (ids 74+) ---
+  SANDSTONE: 74,
+  OBSIDIAN: 75,
+  WOOL_RED: 76,
+  WOOL_BLUE: 77,
+  WOOL_GREEN: 78,
+  WOOL_YELLOW: 79,
+  WOOL_WHITE: 80,
+  BED_RED: 81,
+  BED_BLUE: 82,
+  BED_GREEN: 83,
+  BED_YELLOW: 84,
+  PORTAL: 85,
+  GEN_IRON: 86,
+  GEN_GOLD: 87,
+  GEN_DIAMOND: 88,
+  GEN_EMERALD: 89,
+  SHOP: 90,
 };
 
 // Per-block metadata. `tiles` names refer to TILE_NAMES in textures.js.
@@ -73,60 +91,70 @@ export const BLOCK_DEFS = {
     tiles: { top: 'grass_top', bottom: 'dirt', side: 'grass_side' },
     solid: true,
     transparent: false,
+    hardness: 0.45,
   },
   [BLOCK.DIRT]: {
     name: 'Dirt',
     tiles: { top: 'dirt', bottom: 'dirt', side: 'dirt' },
     solid: true,
     transparent: false,
+    hardness: 0.45,
   },
   [BLOCK.STONE]: {
     name: 'Stone',
     tiles: { top: 'stone', bottom: 'stone', side: 'stone' },
     solid: true,
     transparent: false,
+    hardness: 1.4,
   },
   [BLOCK.COBBLESTONE]: {
     name: 'Cobblestone',
     tiles: { top: 'cobblestone', bottom: 'cobblestone', side: 'cobblestone' },
     solid: true,
     transparent: false,
+    hardness: 1.4,
   },
   [BLOCK.PLANKS]: {
     name: 'Planks',
     tiles: { top: 'planks', bottom: 'planks', side: 'planks' },
     solid: true,
     transparent: false,
+    hardness: 0.8,
   },
   [BLOCK.LOG]: {
     name: 'Log',
     tiles: { top: 'log_top', bottom: 'log_top', side: 'log_side' },
     solid: true,
     transparent: false,
+    hardness: 0.8,
   },
   [BLOCK.LEAVES]: {
     name: 'Leaves',
     tiles: { top: 'leaves', bottom: 'leaves', side: 'leaves' },
     solid: true,
     transparent: false,
+    hardness: 0.15,
   },
   [BLOCK.SAND]: {
     name: 'Sand',
     tiles: { top: 'sand', bottom: 'sand', side: 'sand' },
     solid: true,
     transparent: false,
+    hardness: 0.4,
   },
   [BLOCK.GLASS]: {
     name: 'Glass',
     tiles: { top: 'glass', bottom: 'glass', side: 'glass' },
     solid: true,
     transparent: true,
+    hardness: 0.3,
   },
   [BLOCK.BRICK]: {
     name: 'Brick',
     tiles: { top: 'brick', bottom: 'brick', side: 'brick' },
     solid: true,
     transparent: false,
+    hardness: 1.8,
   },
   [BLOCK.WATER]: {
     name: 'Water',
@@ -139,24 +167,155 @@ export const BLOCK_DEFS = {
     tiles: { top: 'snow', bottom: 'snow', side: 'snow' },
     solid: true,
     transparent: false,
+    hardness: 0.3,
   },
   [BLOCK.BEDROCK]: {
     name: 'Bedrock',
     tiles: { top: 'bedrock', bottom: 'bedrock', side: 'bedrock' },
     solid: true,
     transparent: false,
+    hardness: Infinity,
+    unbreakable: true,
   },
   [BLOCK.STONE_BRICK]: {
     name: 'Stone Brick',
     tiles: { top: 'stone_brick', bottom: 'stone_brick', side: 'stone_brick' },
     solid: true,
     transparent: false,
+    hardness: 1.6,
   },
   [BLOCK.GRAVEL]: {
     name: 'Gravel',
     tiles: { top: 'gravel', bottom: 'gravel', side: 'gravel' },
     solid: true,
     transparent: false,
+    hardness: 0.4,
+  },
+  // --- BedWars / The Bridge / larger structures (ids 74+) ---
+  [BLOCK.SANDSTONE]: {
+    name: 'Sandstone',
+    tiles: { top: 'sandstone', bottom: 'sandstone', side: 'sandstone' },
+    solid: true,
+    transparent: false,
+    hardness: 1.2,
+  },
+  [BLOCK.OBSIDIAN]: {
+    name: 'Obsidian',
+    tiles: { top: 'obsidian', bottom: 'obsidian', side: 'obsidian' },
+    solid: true,
+    transparent: false,
+    hardness: 4.0,
+  },
+  [BLOCK.WOOL_RED]: {
+    name: 'Red Wool',
+    tiles: { top: 'wool_red', bottom: 'wool_red', side: 'wool_red' },
+    solid: true,
+    transparent: false,
+    hardness: 0.3,
+  },
+  [BLOCK.WOOL_BLUE]: {
+    name: 'Blue Wool',
+    tiles: { top: 'wool_blue', bottom: 'wool_blue', side: 'wool_blue' },
+    solid: true,
+    transparent: false,
+    hardness: 0.3,
+  },
+  [BLOCK.WOOL_GREEN]: {
+    name: 'Green Wool',
+    tiles: { top: 'wool_green', bottom: 'wool_green', side: 'wool_green' },
+    solid: true,
+    transparent: false,
+    hardness: 0.3,
+  },
+  [BLOCK.WOOL_YELLOW]: {
+    name: 'Yellow Wool',
+    tiles: { top: 'wool_yellow', bottom: 'wool_yellow', side: 'wool_yellow' },
+    solid: true,
+    transparent: false,
+    hardness: 0.3,
+  },
+  [BLOCK.WOOL_WHITE]: {
+    name: 'White Wool',
+    tiles: { top: 'wool_white', bottom: 'wool_white', side: 'wool_white' },
+    solid: true,
+    transparent: false,
+    hardness: 0.3,
+  },
+  [BLOCK.BED_RED]: {
+    name: 'Red Bed',
+    tiles: { top: 'bed_red', bottom: 'bed_red', side: 'bed_red' },
+    solid: true,
+    transparent: false,
+    hardness: 0.8,
+  },
+  [BLOCK.BED_BLUE]: {
+    name: 'Blue Bed',
+    tiles: { top: 'bed_blue', bottom: 'bed_blue', side: 'bed_blue' },
+    solid: true,
+    transparent: false,
+    hardness: 0.8,
+  },
+  [BLOCK.BED_GREEN]: {
+    name: 'Green Bed',
+    tiles: { top: 'bed_green', bottom: 'bed_green', side: 'bed_green' },
+    solid: true,
+    transparent: false,
+    hardness: 0.8,
+  },
+  [BLOCK.BED_YELLOW]: {
+    name: 'Yellow Bed',
+    tiles: { top: 'bed_yellow', bottom: 'bed_yellow', side: 'bed_yellow' },
+    solid: true,
+    transparent: false,
+    hardness: 0.8,
+  },
+  [BLOCK.PORTAL]: {
+    name: 'Portal',
+    tiles: { top: 'portal', bottom: 'portal', side: 'portal' },
+    solid: false,
+    transparent: true,
+    hardness: Infinity,
+    unbreakable: true,
+  },
+  [BLOCK.GEN_IRON]: {
+    name: 'Iron Generator',
+    tiles: { top: 'gen_iron', bottom: 'gen_iron', side: 'gen_iron' },
+    solid: true,
+    transparent: false,
+    hardness: Infinity,
+    unbreakable: true,
+  },
+  [BLOCK.GEN_GOLD]: {
+    name: 'Gold Generator',
+    tiles: { top: 'gen_gold', bottom: 'gen_gold', side: 'gen_gold' },
+    solid: true,
+    transparent: false,
+    hardness: Infinity,
+    unbreakable: true,
+  },
+  [BLOCK.GEN_DIAMOND]: {
+    name: 'Diamond Generator',
+    tiles: { top: 'gen_diamond', bottom: 'gen_diamond', side: 'gen_diamond' },
+    solid: true,
+    transparent: false,
+    hardness: Infinity,
+    unbreakable: true,
+  },
+  [BLOCK.GEN_EMERALD]: {
+    name: 'Emerald Generator',
+    tiles: { top: 'gen_emerald', bottom: 'gen_emerald', side: 'gen_emerald' },
+    solid: true,
+    transparent: false,
+    hardness: Infinity,
+    unbreakable: true,
+  },
+  [BLOCK.SHOP]: {
+    name: 'Shop',
+    tiles: { top: 'shop', bottom: 'shop', side: 'shop' },
+    solid: true,
+    transparent: false,
+    hardness: Infinity,
+    unbreakable: true,
   },
 };
 
@@ -187,8 +346,8 @@ export function dirFromLook(dx, dy, dz) {
   return dz > 0 ? 2 : 0;
 }
 
-function rsDef(id, name, tiles, { solid = true, transparent = false, usable = false, replaceable = false } = {}) {
-  BLOCK_DEFS[id] = { name, tiles, solid, transparent, usable, replaceable };
+function rsDef(id, name, tiles, { solid = true, transparent = false, usable = false, replaceable = false, hardness = 0.8, unbreakable = false, item = false } = {}) {
+  BLOCK_DEFS[id] = { name, tiles, solid, transparent, usable, replaceable, hardness, item: !!item, ...(unbreakable ? { unbreakable: true } : {}) };
 }
 function directional(ids, name, tiles, opts = {}) {
   ids.forEach((id, i) => {
@@ -198,6 +357,8 @@ function directional(ids, name, tiles, opts = {}) {
       transparent: opts.transparent ?? false,
       usable: !!opts.usable,
       replaceable: !!opts.replaceable,
+      hardness: opts.hardness ?? 0.8,
+      ...(opts.unbreakable ? { unbreakable: true } : {}),
       facing: ids,
       facingIndex: i,
     };
@@ -241,6 +402,7 @@ rsDef(BLOCK.TNT, 'TNT', { top: 'tnt_top', bottom: 'tnt_top', side: 'tnt_side' })
 rsDef(BLOCK.TNT_PRIMED, 'TNT (primed)', { top: 'tnt_top', bottom: 'tnt_top', side: 'tnt_side' });
 rsDef(BLOCK.REDSTONE_BLOCK, 'Block of Redstone', all('redstone_block'));
 rsDef(BLOCK.SLIME_BLOCK, 'Slime Block', all('slime'));
+rsDef(BLOCK.SWORD, 'Diamond Sword', all('diamond_sword'), { solid: false, transparent: true, item: true });
 
 // Blocks offered in the hotbar, in slot order (left to right).
 // Number keys select slots 1–9; the wheel cycles through all of them.

@@ -18,7 +18,9 @@
         <div id="chat"></div>
         <input id="chat-input" class="hidden" type="text" placeholder="Chat… (Enter to send, Esc to cancel)" maxlength="256" autocomplete="off">
         <div id="hotbar"></div>
-        <div id="hint">WASD move · Mouse look · LMB break · RMB use/place · T chat · F fly · E inventory · 1–9 / wheel select</div>
+        <div id="hint">WASD move · Mouse look · LMB break · RMB use/place · T chat · F fly · E inventory · 1–9 / wheel select B shop (BedWars)</div>
+        <div id="mode-hud" class="hidden"><div id="mode-title"></div><div id="mode-status"></div><div id="mode-currency"></div><div id="mode-hearts"></div></div>
+        <div id="mode-banner" class="hidden"></div>
     </div>
     <div id="menu">
         <h1 class="game-title">VOXELCRAFT</h1>
@@ -28,6 +30,15 @@
         <label>Name</label>
         <input id="player-name" type="text" placeholder="Player" maxlength="24">
         <button id="play-btn" class="mc-btn">Play</button>
+        <div id="mode-selector">
+            <label for="mode-select">Mode:</label>
+            <select id="mode-select">
+                <option value="normal">Normal Minecraft</option>
+                <option value="bedwars">BedWars</option>
+                <option value="bridge">The Bridge</option>
+            </select>
+            <label><input type="checkbox" id="bots-toggle"> Bots (practice opponents)</label>
+        </div>
         <div id="controls">
             Move: WASD, Jump: Space, Sprint: Shift, Fly: F, Break: LMB, Place: RMB, Pick: MMB, Select: 1-9/wheel
         </div>
@@ -45,6 +56,14 @@
             <div class="inv-sep"></div>
             <div id="inv-hotbar-row"></div>
             <div class="inv-help">Click a block, then click a hotbar slot. E / Esc closes.</div>
+        </div>
+        <div id="inv-cursor" class="hidden"></div>
+    </div>
+    <div id="shop" class="hidden">
+        <div class="inv-panel">
+            <div class="inv-title">Item Shop (BedWars) — B to close</div>
+            <div id="shop-items"></div>
+            <div class="inv-help">Buy with iron/gold. Click an item, then Esc/B to return.</div>
         </div>
         <div id="inv-cursor" class="hidden"></div>
     </div>

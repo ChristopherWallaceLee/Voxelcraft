@@ -1,0 +1,1041 @@
+// BedWars + The Bridge game modes: arenas, generators, shop, combat, bots, HUD.
+import * as THREE from 'three';
+import { BLOCK } from './blocks.js';
+import { WORLD_X, WORLD_Y, WORLD_Z } from './world.js';
+
+const CX = Math.floor(WORLD_X / 2); // 80
+const CZ = Math.floor(WORLD_Z / 2); // 80
+const BEDWARS_TEAMS = [
+  { name: 'Red', bed: BLOCK.BED_RED, wool: BLOCK.WOOL_RED, ix: 48, iz: 48, color: 0xd63a2f },
+  { name: 'Blue', bed: BLOCK.BED_BLUE, wool: BLOCK.WOOL_BLUE, ix: 112, iz: 48, color: 0x2f6fd0 },
+  { name: 'Green', bed: BLOCK.BED_GREEN, wool: BLOCK.WOOL_GREEN, ix: 112, iz: 112, color: 0x35a13c },
+  { name: 'Yellow', bed: BLOCK.BED_YELLOW, wool: BLOCK.WOOL_YELLOW, ix: 48, iz: 112, color: 0xe8c832 },
+];
+const BRIDGE_TEAMS = [
+  { name: 'West', wool: BLOCK.WOOL_RED, color: 0xd63a2f },
+  { name: 'East', wool: BLOCK.WOOL_BLUE, color: 0x2f6fd0 },
+];
+const PICKUP_COLORS = { iron: 0xd8d8d8, gold: 0xf7d038, diamond: 0x4fe3e0, emerald: 0x2ecc71 };
+const GEN_INTERVALS = { iron: 1.0, gold: 2.5, diamond: 4.0, emerald: 5.0 };
+
+export class GameModes {
+  constructor(opts = {}) {
+    this.world = opts.world || null;
+    this.player = opts.player || null;
+    this.scene = opts.scene || null;
+    this.camera = opts.camera || null;
+    this.mp = opts.mp || null;
+    this.rawSetBlock = typeof opts.rawSetBlock === 'function' ? opts.rawSetBlock : null;
+    this.sendEvent = typeof opts.sendEvent === 'function' ? opts.sendEvent : () => {};
+    this.onChat = typeof opts.onChat === 'function' ? opts.onChat : () => {};
+    this.getHotbarBlocks = typeof opts.getHotbarBlocks === 'function' ? opts.getHotbarBlocks : null;
+    this.setHotbarSlot = typeof opts.setHotbarSlot === 'function' ? opts.setHotbarSlot : () => {};
+    this.getSelectedSlot = typeof opts.getSelectedSlot === 'function' ? opts.getSelectedSlot : () => 0;
+    this.exitPointerLock = typeof opts.exitPointerLock === 'function' ? opts.exitPointerLock : () => {};
+    this.relockPointer = typeof opts.relockPointer === 'function' ? opts.relockPointer : () => {};
+    this._selectSlotOpt = typeof opts.selectSlot === 'function' ? opts.selectSlot : null;
+    this.eastShift = 0;
+    this._shiftTimer = 0;
+
+    this.mode = null;
+    this.active = false;
+    this.ended = false;
+    this.winner = -1;
+    this.teamCount = 4;
+    this.localTeam = 0;
+    this.health = 20;
+    this.currency = { iron: 0, gold: 0, diamond: 0, emerald: 0 };
+    this.swordLvl = 0;
+    this.pickLvl = 0;
+    this.attackDamage = 4;
+    this.bedsAlive = [true, true, true, true];
+    this.scores = { 0: 0, 1: 0 };
+    this.respawnTimer = 0;
+    this.eliminated = false;
+    this.spectator = false;
+    this.pickups = [];
+    this.bots = [];
+    this.generators = [];
+    this.shopOpen = false;
+    this.goalTimer = 0;
+    this._time = 0;
+    this._hudTimer = 1;
+    this._bedTimer = 0;
+    this._statusTimer = 0;
+    this._statusText = '';
+    this._bannerText = '';
+    this._bannerTimer = 0;
+    this._botsArg = false;
+    this._pickupGeo = null;
+    this._pickupMats = null;
+    this._keyAttached = false;
+    this._onKeyDown = (e) => {
+      if (!this.active) return;
+      const code = e && e.code ? e.code : '';
+      const key = e && e.key ? String(e.key).toLowerCase() : '';
+      if (code === 'KeyB' || key === 'b') {
+        if (this.mode === 'bedwars') this.toggleShop();
+      } else if (code === 'Escape' || key === 'escape') {
+        if (this.shopOpen) this.closeShop(true);
+      }
+    };
+  }
+
+  // ---- small helpers -------------------------------------------------------
+  _tc() { return this.mode === 'bridge' ? 2 : 4; }
+  _teams() { return this.mode === 'bridge' ? BRIDGE_TEAMS : BEDWARS_TEAMS; }
+  _teamName(i) { const t = this._teams()[i]; return t ? t.name : `Team ${i}`; }
+  _isConnected() { try { return !!(this.mp && this.mp.connected); } catch { return false; } }
+  _send(type, data) { try { this.sendEvent(type, data); } catch {} }
+  _chat(name, text) { try { this.onChat(name, text); } catch {} }
+  _set(x, y, z, id) {
+    x = Math.floor(x); y = Math.floor(y); z = Math.floor(z);
+    try {
+      if (this.rawSetBlock) { this.rawSetBlock(x, y, z, id); return; }
+      if (this.world && typeof this.world.setBlock === 'function') this.world.setBlock(x, y, z, id);
+      else if (this.world && typeof this.world.set === 'function') this.world.set(x, y, z, id);
+    } catch {}
+  }
+  _clearColumn(x, z, y0 = 43, y1 = 54) { for (let y = y0; y <= y1; y++) this._set(x, y, z, BLOCK.AIR); }
+  _addGen(x, y, z, kind) {
+    this.generators.push({ x, y, z, kind, timer: 0.3 + this.generators.length * 0.21, pos: new THREE.Vector3(x + 0.5, y + 1.15, z + 0.5) });
+  }
+  _el(id) { try { return typeof document !== 'undefined' ? document.getElementById(id) : null; } catch { return null; } }
+  _showEl(el) { if (!el) return; try { el.classList && el.classList.remove('hidden'); } catch {} try { if (el.style) el.style.display = ''; } catch {} }
+  _hideEl(el) { if (!el) return; try { el.classList && el.classList.add('hidden'); } catch {} try { if (el.style) el.style.display = 'none'; } catch {} }
+  _setHotbar(i, id) { try { this.setHotbarSlot(i, id); } catch {} }
+  _selectedSlot() {
+    try { const n = parseInt(this.getSelectedSlot(), 10); return Number.isFinite(n) ? n : 0; } catch { return 0; }
+  }
+  _playerRawPos() {
+    const p = this.player;
+    if (!p) return null;
+    return p.pos || p.position || null;
+  }
+  _playerPosVec() {
+    const raw = this._playerRawPos();
+    if (raw && Number.isFinite(raw.x) && Number.isFinite(raw.y) && Number.isFinite(raw.z)) {
+      return new THREE.Vector3(raw.x, raw.y, raw.z);
+    }
+    const s = this._spawnFor(this.localTeam);
+    return s ? s.pos.clone() : new THREE.Vector3(CX + 0.5, 44, CZ + 0.5);
+  }
+  _zeroVel() {
+    const v = this.player && this.player.vel;
+    if (!v) return;
+    try { if (typeof v.set === 'function') v.set(0, 0, 0); } catch {}
+    try { v.x = 0; v.y = 0; v.z = 0; } catch {}
+  }
+  _teleportPlayer(pos, yaw) {
+    const p = this.player;
+    if (!p || !pos) return;
+    const target = this._playerRawPos() || p.pos || p.position;
+    try {
+      if (target && typeof target.copy === 'function') target.copy(pos);
+      else if (target && typeof target.set === 'function') target.set(pos.x, pos.y, pos.z);
+      else if (target) { target.x = pos.x; target.y = pos.y; target.z = pos.z; }
+      else if (typeof p.pos === 'undefined') { try { p.pos = pos.clone(); } catch {} }
+    } catch {}
+    try { p.yaw = yaw; } catch {}
+    this._zeroVel();
+  }
+  _forward() {
+    const p = this.player;
+    try {
+      if (p && typeof p.getDirection === 'function') {
+        const v = new THREE.Vector3();
+        const r = p.getDirection(v);
+        const out = r && typeof r.x === 'number' && typeof r.y === 'number' ? r : v;
+        if (out && typeof out.clone === 'function' && out.lengthSq() > 0) return out.clone().normalize();
+        if (out && out.lengthSq && out.lengthSq() > 0) return new THREE.Vector3(out.x, out.y, out.z).normalize();
+      }
+    } catch {}
+    try {
+      if (this.camera && typeof this.camera.getWorldDirection === 'function') {
+        const v = new THREE.Vector3();
+        const r = this.camera.getWorldDirection(v);
+        const out = r && typeof r.x === 'number' ? r : v;
+        if (out && out.lengthSq() > 0) return new THREE.Vector3(out.x, out.y, out.z).normalize();
+      }
+    } catch {}
+    const yaw = p && Number.isFinite(p.yaw) ? p.yaw : 0;
+    return new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
+  }
+  _spawnFor(team) {
+    if (this.mode === 'bridge') {
+      if (team === 1) return { pos: new THREE.Vector3(117.5 - (this.eastShift || 0), 44, 80.5), yaw: Math.PI / 2 };
+      return { pos: new THREE.Vector3(42.5, 44, 80.5), yaw: -Math.PI / 2 };
+    }
+    const t = BEDWARS_TEAMS[team] || BEDWARS_TEAMS[0];
+    const dx = CX - t.ix, dz = CZ - t.iz;
+    return { pos: new THREE.Vector3(t.ix + 0.5, 44, t.iz + 0.5), yaw: Math.atan2(-dx, -dz) };
+  }
+  _bedPos(team) {
+    const t = BEDWARS_TEAMS[team];
+    return t ? { x: t.ix - 5, y: 43, z: t.iz - 5 } : null;
+  }
+  _portalZone(defTeam) {
+    if (defTeam === 1) { const s = this.eastShift || 0; return { minX: 139 - s, maxX: 140 - s, minY: 43, maxY: 45, minZ: 79, maxZ: 82, center: new THREE.Vector3(139.5 - s, 44, 80.5) }; }
+    return { minX: 21, maxX: 22, minY: 43, maxY: 45, minZ: 79, maxZ: 82, center: new THREE.Vector3(21.5, 44, 80.5) };
+  }
+  _botGroundY(x, z) {
+    const w = this.world;
+    if (!w) return -1;
+    try {
+      if (typeof w.isSolid === 'function') {
+        const top = Number.isFinite(WORLD_Y) ? WORLD_Y - 1 : 63;
+        for (let y = Math.min(top, 63); y >= 0; y--) { if (w.isSolid(x, y, z)) return y; }
+        return -1;
+      }
+    } catch {}
+    try {
+      if (typeof w.heightAt === 'function') {
+        const h = w.heightAt(x, z);
+        if (typeof h === 'number' && Number.isFinite(h) && h > 0) return h - 1;
+      }
+    } catch {}
+    return -1;
+  }
+
+  // ---- arena building --------------------------------------------------------
+  // Arena modes are void worlds: wipe the generated terrain, then build
+  // only the platforms (with deep tapered foundations underneath).
+  _clearWorld() {
+    const w = this.world;
+    try {
+      if (w && w.data && typeof w.data.fill === 'function') { w.data.fill(0); w.dirty = true; return; }
+    } catch {}
+    for (let x = 0; x < WORLD_X; x++) for (let z = 0; z < WORLD_Z; z++)
+      for (let y = 0; y < WORLD_Y; y++) this._set(x, y, z, BLOCK.AIR);
+  }
+  _rectFoundation(x0, x1, z0, z1) {
+    for (let d = 1; d <= 7; d++) {
+      const y = 41 - d;
+      const inset = Math.floor(d / 2);
+      for (let x = x0 + inset; x <= x1 - inset; x++)
+        for (let z = z0 + inset; z <= z1 - inset; z++)
+          this._set(x, y, z, d <= 2 ? BLOCK.DIRT : BLOCK.STONE);
+    }
+    const cx = Math.floor((x0 + x1) / 2), cz = Math.floor((z0 + z1) / 2);
+    for (let y = 3; y <= 33; y++)
+      for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++)
+        this._set(cx + dx, y, cz + dz, BLOCK.STONE);
+  }
+  _buildBedWars() {
+    this._clearWorld();
+    for (const t of BEDWARS_TEAMS) {
+      for (let dx = -6; dx <= 6; dx++) for (let dz = -6; dz <= 6; dz++) {
+        const x = t.ix + dx, z = t.iz + dz;
+        this._set(x, 42, z, BLOCK.GRASS);
+        this._set(x, 41, z, BLOCK.DIRT);
+        this._clearColumn(x, z, 43, 54);
+      }
+      this._rectFoundation(t.ix - 6, t.ix + 6, t.iz - 6, t.iz + 6);
+      this._set(t.ix - 5, 43, t.iz - 5, t.bed);
+      this._set(t.ix, 43, t.iz + 4, BLOCK.GEN_IRON); this._addGen(t.ix, 43, t.iz + 4, 'iron');
+      this._set(t.ix + 4, 43, t.iz, BLOCK.SHOP);
+    }
+    // Middle island.
+    for (let dx = -8; dx <= 8; dx++) for (let dz = -8; dz <= 8; dz++) {
+      const x = CX + dx, z = CZ + dz;
+      this._set(x, 42, z, BLOCK.GRASS);
+      this._set(x, 41, z, BLOCK.DIRT);
+      this._clearColumn(x, z, 43, 54);
+    }
+    this._rectFoundation(CX - 8, CX + 8, CZ - 8, CZ + 8);
+    this._set(CX - 6, 43, CZ, BLOCK.GEN_DIAMOND); this._addGen(CX - 6, 43, CZ, 'diamond');
+    this._set(CX + 6, 43, CZ, BLOCK.GEN_DIAMOND); this._addGen(CX + 6, 43, CZ, 'diamond');
+    this._set(CX, 43, CZ - 6, BLOCK.GEN_GOLD); this._addGen(CX, 43, CZ - 6, 'gold');
+    this._set(CX, 43, CZ + 6, BLOCK.GEN_GOLD); this._addGen(CX, 43, CZ + 6, 'gold');
+    // Straight 1-wide bridges island -> centre (along x and along z).
+    for (const t of BEDWARS_TEAMS) {
+      let x0, x1;
+      if (t.ix < CX) { x0 = t.ix + 7; x1 = CX - 9; } else { x0 = CX + 9; x1 = t.ix - 7; }
+      for (let x = x0; x <= x1; x++) { this._set(x, 42, t.iz, BLOCK.COBBLESTONE); this._clearColumn(x, t.iz, 43, 50); }
+      let z0, z1;
+      if (t.iz < CZ) { z0 = t.iz + 7; z1 = CZ - 9; } else { z0 = CZ + 9; z1 = t.iz - 7; }
+      for (let z = z0; z <= z1; z++) { this._set(t.ix, 42, z, BLOCK.COBBLESTONE); this._clearColumn(t.ix, z, 43, 50); }
+    }
+  }
+  _portalFrame(x) {
+    for (const z of [78, 82]) for (let y = 42; y <= 45; y++) this._set(x, y, z, BLOCK.OBSIDIAN);
+    for (let z = 78; z <= 82; z++) this._set(x, 45, z, BLOCK.OBSIDIAN);
+    for (let z = 79; z <= 81; z++) for (const y of [43, 44]) this._set(x, y, z, BLOCK.PORTAL);
+  }
+  _buildBridge() {
+    this._clearWorld();
+    const shift = this.eastShift || 0;
+    const islands = [[20, 44], [116 - shift, 140 - shift]];
+    for (const [x0, x1] of islands) {
+      for (let x = x0; x <= x1; x++) for (let z = 73; z <= 87; z++) {
+        this._set(x, 42, z, BLOCK.GRASS);
+        this._set(x, 41, z, BLOCK.DIRT);
+        this._clearColumn(x, z, 43, 54);
+      }
+      this._rectFoundation(x0, x1, 73, 87);
+    }
+    this._portalFrame(21);
+    this._portalFrame(139 - shift);
+    // Starter bridge stubs reaching out from each island, two blocks deep.
+    for (let x = 44; x <= 59; x++) {
+      this._set(x, 42, 80, BLOCK.COBBLESTONE); this._set(x, 41, 80, BLOCK.COBBLESTONE);
+      this._clearColumn(x, 80, 43, 50);
+    }
+    for (let x = 101 - shift; x <= 116 - shift; x++) {
+      this._set(x, 42, 80, BLOCK.COBBLESTONE); this._set(x, 41, 80, BLOCK.COBBLESTONE);
+      this._clearColumn(x, 80, 43, 50);
+    }
+  }
+
+  // ---- lifecycle -------------------------------------------------------------
+  isActive() { return !!this.active; }
+  breakSpeed() { return this.pickLvl ? 2 : 1; }
+  start(mode, opts = {}) {
+    const requested = String(mode || 'bedwars').toLowerCase();
+    this.mode = requested.includes('bridge') ? 'bridge' : 'bedwars';
+    opts = opts || {};
+    this._cleanupEntities();
+    this._hideEl(this._el('shop'));
+    this.shopOpen = false;
+    this.teamCount = this._tc();
+    this._botsArg = typeof opts.bots !== 'undefined' ? opts.bots : false;
+    let lt = 0;
+    if (this._isConnected() && this.mp && this.mp.id !== null && typeof this.mp.id !== 'undefined') {
+      const id = parseInt(this.mp.id, 10);
+      if (Number.isFinite(id)) lt = (((id - 1) % this.teamCount) + this.teamCount) % this.teamCount;
+    }
+    this.localTeam = lt;
+    this.health = 20;
+    this.currency = { iron: 0, gold: 0, diamond: 0, emerald: 0 };
+    this.swordLvl = 0; this.pickLvl = 0; this.attackDamage = 4;
+    this.bedsAlive = Array.from({ length: this.teamCount }, () => true);
+    this.scores = { 0: 0, 1: 0 };
+    this.respawnTimer = 0; this.eliminated = false; this.spectator = false;
+    this.eastShift = Math.max(0, Math.min(41, parseInt(opts.initialShift, 10) || 0));
+    this._shiftTimer = 0;
+    this.goalTimer = 0; this._time = 0; this._hudTimer = 1; this._bedTimer = 0;
+    this._statusTimer = 0; this._statusText = ''; this._bannerText = ''; this._bannerTimer = 0;
+    this.winner = -1; this.ended = false;
+    this.generators = [];
+    this.active = true;
+    if (this.mode === 'bridge') this._buildBridge(); else this._buildBedWars();
+    const spawn = this._spawnFor(this.localTeam);
+    this._teleportPlayer(spawn.pos, spawn.yaw);
+    try { if (this.player) this.player.fly = false; } catch {}
+    // Spawn loadout (both modes): sword + team wool + building blocks.
+    const woolId = (this._teams()[this.localTeam] || {}).wool || BLOCK.WOOL_RED;
+    this._setHotbar(0, BLOCK.SWORD);
+    this._setHotbar(1, woolId);
+    this._setHotbar(2, BLOCK.PLANKS);
+    this._setHotbar(3, BLOCK.SANDSTONE);
+    this.attackDamage = 7; // diamond sword
+    try { this._selectSlotOpt?.(1); } catch {}
+    if (this.mode === 'bedwars') this._buildShop();
+    this._createBots(this._botsArg);
+    this._attachKeys();
+    this._updateHud(true);
+    if (this._isConnected() && !opts.silent) this._send('reset', {});
+    return this.mode;
+  }
+  stop() {
+    this.active = false;
+    this._cleanupEntities();
+    this._detachKeys();
+    this.shopOpen = false;
+    this._hideEl(this._el('shop'));
+    const hud = this._el('mode-hud'); this._hideEl(hud);
+    this._hideEl(this._el('mode-banner'));
+  }
+  _cleanupEntities() {
+    for (const bot of this.bots) { try { if (bot.group && this.scene) this.scene.remove(bot.group); } catch {} }
+    for (const p of this.pickups) { try { if (p.mesh && this.scene) this.scene.remove(p.mesh); } catch {} }
+    this.bots = [];
+    this.pickups = [];
+  }
+  _attachKeys() {
+    try {
+      if (!this._keyAttached && typeof document !== 'undefined' && document.addEventListener) {
+        document.addEventListener('keydown', this._onKeyDown);
+        this._keyAttached = true;
+      }
+    } catch {}
+  }
+  _detachKeys() {
+    try {
+      if (this._keyAttached && typeof document !== 'undefined' && document.removeEventListener) {
+        document.removeEventListener('keydown', this._onKeyDown);
+      }
+    } catch {}
+    this._keyAttached = false;
+  }
+
+  // ---- shop (BedWars) ---------------------------------------------------------
+  _shopItemsFor() {
+    const wool = (this._teams()[this.localTeam] || {}).wool;
+    return [
+      { label: 'Wool x16 — 4 Iron', short: 'Wool', cost: { iron: 4 }, apply: () => this._setHotbar(this._selectedSlot(), wool) },
+      { label: 'Planks x16 — 8 Iron', short: 'Planks', cost: { iron: 8 }, apply: () => this._setHotbar(this._selectedSlot(), BLOCK.PLANKS) },
+      { label: 'Stone x16 — 12 Iron', short: 'Stone', cost: { iron: 12 }, apply: () => this._setHotbar(this._selectedSlot(), BLOCK.STONE) },
+      { label: 'Obsidian x4 — 2 Gold', short: 'Obsidian', cost: { gold: 2 }, apply: () => this._setHotbar(this._selectedSlot(), BLOCK.OBSIDIAN) },
+      { label: 'Sword upgrade — 16 Iron', short: 'Sword upgrade', cost: { iron: 16 }, apply: () => { this.swordLvl++; this.attackDamage = 7 + 2 * this.swordLvl; } },
+      { label: 'Pickaxe — 10 Iron', short: 'Pickaxe', cost: { iron: 10 }, apply: () => { this.pickLvl++; } },
+    ];
+  }
+  _buildShop() {
+    const container = this._el('shop-items');
+    if (!container) return;
+    try { container.innerHTML = ''; } catch {}
+    for (const item of this._shopItemsFor()) {
+      try {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = item.label;
+        const handler = () => this._buy(item);
+        if (typeof btn.addEventListener === 'function') btn.addEventListener('click', handler); else btn.onclick = handler;
+        container.appendChild(btn);
+      } catch {}
+    }
+  }
+  _buy(item) {
+    for (const [kind, amt] of Object.entries(item.cost || {})) {
+      if ((this.currency[kind] || 0) < amt) {
+        this._statusText = `Not enough resources — need ${amt} ${kind}`;
+        this._statusTimer = 2.5;
+        const st = this._el('mode-status'); if (st) { try { st.textContent = this._statusText; } catch {} }
+        this._updateHud(true);
+        return false;
+      }
+    }
+    for (const [kind, amt] of Object.entries(item.cost || {})) this.currency[kind] -= amt;
+    try { item.apply(); } catch {}
+    this._statusText = `Bought ${item.short}`;
+    this._statusTimer = 2;
+    this._updateHud(true);
+    return true;
+  }
+  openShop() {
+    if (!this.active || this.mode !== 'bedwars' || this.ended) return false;
+    const container = this._el('shop-items');
+    try { if (container && !container.children.length) this._buildShop(); } catch {}
+    this.shopOpen = true;
+    const panel = this._el('shop');
+    if (panel) { this._showEl(panel); try { panel.style.display = 'block'; } catch {} }
+    try { this.exitPointerLock(); } catch {}
+    try { if (this.player && this.player.keys && typeof this.player.keys.clear === 'function') this.player.keys.clear(); } catch {}
+    return true;
+  }
+  closeShop(relock = true) {
+    this.shopOpen = false;
+    this._hideEl(this._el('shop'));
+    if (relock) { try { this.relockPointer(); } catch {} }
+  }
+  toggleShop() { return this.shopOpen ? (this.closeShop(true), false) : this.openShop(); }
+
+  // ---- generators / pickups ----------------------------------------------------
+  _ensurePickupAssets() {
+    if (this._pickupGeo && this._pickupMats) return;
+    try {
+      this._pickupGeo = new THREE.BoxGeometry(0.35, 0.35, 0.35);
+      this._pickupMats = {};
+      for (const [kind, color] of Object.entries(PICKUP_COLORS)) this._pickupMats[kind] = new THREE.MeshBasicMaterial({ color });
+    } catch { this._pickupGeo = null; this._pickupMats = null; }
+  }
+  _spawnPickup(gen) {
+    this._ensurePickupAssets();
+    if (!this._pickupGeo || !this._pickupMats) return;
+    try {
+      const mesh = new THREE.Mesh(this._pickupGeo, this._pickupMats[gen.kind] || this._pickupMats.iron);
+      mesh.position.copy(gen.pos);
+      if (this.scene) this.scene.add(mesh);
+      this.pickups.push({ mesh, kind: gen.kind, pos: mesh.position, baseY: gen.pos.y, taken: false });
+    } catch {}
+  }
+  _removePickupAt(i) {
+    const p = this.pickups[i];
+    if (!p) return;
+    p.taken = true;
+    try { if (p.mesh && this.scene) this.scene.remove(p.mesh); } catch {}
+    this.pickups.splice(i, 1);
+  }
+  _updateGenerators(dt) {
+    for (const gen of this.generators) {
+      gen.timer -= dt;
+      if (gen.timer <= 0) {
+        gen.timer = GEN_INTERVALS[gen.kind] || 2;
+        if (this.pickups.length < 90) this._spawnPickup(gen);
+      }
+    }
+    const pp = this._playerPosVec();
+    const canCollect = !this.eliminated && this.respawnTimer <= 0 && this.health > 0;
+    for (let i = this.pickups.length - 1; i >= 0; i--) {
+      const p = this.pickups[i];
+      if (p.mesh) {
+        try { p.mesh.rotation.y += dt * 3; p.mesh.position.y = p.baseY + Math.sin(this._time * 3 + i * 1.3) * 0.08; } catch {}
+      }
+      if (canCollect && p.mesh && p.mesh.position.distanceTo(pp) < 1.8) {
+        this.currency[p.kind] = (this.currency[p.kind] || 0) + 1;
+        this._removePickupAt(i);
+      }
+    }
+  }
+
+  // ---- bots ---------------------------------------------------------------------
+  _botTotal(botsArg, tc) {
+    if (botsArg === true) return tc * 2;
+    if (typeof botsArg === 'number' && Number.isFinite(botsArg) && botsArg > 0) return Math.floor(botsArg);
+    if (botsArg && typeof botsArg === 'object') {
+      const n = botsArg.count !== undefined ? botsArg.count : (botsArg.n !== undefined ? botsArg.n : botsArg.total);
+      if (typeof n === 'number' && n > 0) return Math.floor(n);
+      if (botsArg.enabled) return tc * 2;
+    }
+    return 0;
+  }
+  _createBots(botsArg) {
+    const tc = this.teamCount;
+    const total = this._botTotal(botsArg, tc);
+    const perTeam = {};
+    for (let i = 0; i < total; i++) {
+      const team = i % tc;
+      const k = perTeam[team] = (perTeam[team] || 0) + 1;
+      const spawn = this._spawnFor(team);
+      const pos = spawn.pos.clone();
+      pos.x += ((k - 1) % 3 - 1) * 0.8;
+      pos.z += (((k - 1) % 2) * 2 - 1) * 0.8;
+      const color = (this._teams()[team] || {}).color || 0xcccccc;
+      const group = new THREE.Group();
+      try {
+        const body = new THREE.Mesh(new THREE.BoxGeometry(0.62, 1.1, 0.36), new THREE.MeshBasicMaterial({ color }));
+        body.position.set(0, 0.95, 0); group.add(body);
+        const head = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.52, 0.52), new THREE.MeshBasicMaterial({ color: 0xe8c39e }));
+        head.position.set(0, 1.78, 0); group.add(head);
+        for (const sx of [-0.16, 0.16]) {
+          const leg = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.45, 0.3), new THREE.MeshBasicMaterial({ color: 0x334155 }));
+          leg.position.set(sx, 0.22, 0); group.add(leg);
+        }
+      } catch {}
+      try { group.position.copy(pos); } catch {}
+      try { if (this.scene) this.scene.add(group); } catch {}
+      this.bots.push({
+        group, pos: pos.clone(), vel: new THREE.Vector3(), hp: 20, team,
+        respawn: 0, atkCd: 0, wpIndex: 0, spawn: spawn.pos.clone(), yaw: spawn.yaw,
+      });
+    }
+  }
+  _nearestEnemyTeamForBedWars(bot) {
+    let best = (bot.team + 1) % this.teamCount, bestScore = Infinity;
+    const bx = bot.pos.x, bz = bot.pos.z;
+    for (let t = 0; t < this.teamCount; t++) {
+      if (t === bot.team) continue;
+      const def = BEDWARS_TEAMS[t];
+      const d = Math.hypot(def.ix - bx, def.iz - bz) + (this.bedsAlive[t] ? 0 : 1000);
+      if (d < bestScore) { bestScore = d; best = t; }
+    }
+    return best;
+  }
+  _killBot(bot, cause) {
+    if (!bot || bot.respawn > 0) return;
+    bot.hp = 0;
+    bot.respawn = this.mode === 'bridge' ? 3 : 5;
+    try { bot.vel.set(0, 0, 0); } catch {}
+    try { if (bot.group) bot.group.visible = false; } catch {}
+    this._chat('Game', cause ? `Bot eliminated (${cause})` : 'Bot eliminated!');
+  }
+  _respawnBot(bot) {
+    bot.hp = 20; bot.respawn = 0; bot.wpIndex = 0; bot.atkCd = 0;
+    try { bot.pos.copy(bot.spawn); bot.vel.set(0, 0, 0); } catch {}
+    try { if (bot.group) bot.group.visible = true; } catch {}
+  }
+  _updateBots(dt) {
+    if (!this.bots.length) return;
+    const pp = this._playerPosVec();
+    for (const bot of this.bots) {
+      if (bot.respawn > 0) {
+        bot.respawn -= dt;
+        if (bot.respawn <= 0) this._respawnBot(bot);
+        continue;
+      }
+      bot.atkCd = Math.max(0, bot.atkCd - dt);
+      let target;
+      if (this.mode === 'bridge') {
+        const portal = this._portalZone(1 - bot.team).center;
+        const dPlayer = Math.hypot(pp.x - bot.pos.x, pp.z - bot.pos.z);
+        const playerAlive = !this.eliminated && this.respawnTimer <= 0 && this.health > 0;
+        target = (playerAlive && dPlayer < 9) ? pp : portal;
+      } else {
+        const own = BEDWARS_TEAMS[bot.team];
+        const enemy = BEDWARS_TEAMS[this._nearestEnemyTeamForBedWars(bot)];
+        const wps = [
+          new THREE.Vector3(own.ix + 0.5, 43, own.iz + 0.5),
+          new THREE.Vector3(CX + 0.5, 43, CZ + 0.5),
+          new THREE.Vector3(enemy.ix + 0.5, 43, enemy.iz + 0.5),
+        ];
+        target = wps[bot.wpIndex % wps.length];
+        if (Math.hypot(target.x - bot.pos.x, target.z - bot.pos.z) < 2.2) {
+          bot.wpIndex = (bot.wpIndex + 1) % wps.length;
+          target = wps[bot.wpIndex];
+        }
+      }
+      const dx = target.x - bot.pos.x, dz = target.z - bot.pos.z;
+      const distXZ = Math.hypot(dx, dz);
+      const damp = Math.max(0, 1 - 6 * dt);
+      bot.vel.x *= damp; bot.vel.z *= damp;
+      bot.pos.x += bot.vel.x * dt; bot.pos.z += bot.vel.z * dt;
+      if (distXZ > 1.1) {
+        bot.pos.x += (dx / distXZ) * 4.2 * dt;
+        bot.pos.z += (dz / distXZ) * 4.2 * dt;
+        bot.yaw = Math.atan2(dx, dz);
+      }
+      bot.vel.y -= 28 * dt;
+      bot.pos.y += bot.vel.y * dt;
+      const gy = this._botGroundY(Math.floor(bot.pos.x), Math.floor(bot.pos.z));
+      if (gy >= 0) {
+        const groundY = gy + 1;
+        if (bot.pos.y <= groundY && bot.vel.y <= 0) { bot.pos.y = groundY; bot.vel.y = 0; }
+      }
+      if (bot.pos.y < 30) { this._killBot(bot, 'void'); continue; }
+      try {
+        if (bot.group) { bot.group.position.copy(bot.pos); bot.group.rotation.y = bot.yaw || 0; }
+      } catch {}
+      const playerAlive = !this.eliminated && this.respawnTimer <= 0 && this.health > 0;
+      if (playerAlive && bot.atkCd <= 0) {
+        const d = Math.hypot(pp.x - bot.pos.x, (pp.y + 1) - (bot.pos.y + 1), pp.z - bot.pos.z);
+        const dBot = new THREE.Vector3(bot.pos.x, bot.pos.y + 1, bot.pos.z);
+        const dPlayer = new THREE.Vector3(pp.x, pp.y + 1, pp.z);
+        if (dBot.distanceTo(dPlayer) < 2.6 || d < 2.6) {
+          bot.atkCd = 0.9;
+          this.applyHit(3, bot.pos);
+        }
+      }
+    }
+  }
+
+  // ---- combat / death --------------------------------------------------------------
+  onAttack() {
+    if (!this.active || this.ended || this.eliminated || this.spectator || this.respawnTimer > 0 || this.health <= 0) return false;
+    const pp = this._playerPosVec();
+    const eye = pp.clone(); eye.y += 1;
+    const fwd = this._forward();
+    const dmg = this.attackDamage || 4;
+    let best = null, bestDist = Infinity;
+    const consider = (cand) => {
+      const centre = cand.pos.clone(); centre.y += 1;
+      const dist = centre.distanceTo(eye);
+      if (dist >= 4.5 || dist >= bestDist) return;
+      let dot = 1;
+      if (dist > 0.4) {
+        const to = centre.clone().sub(eye).normalize();
+        dot = to.dot(fwd);
+      }
+      if (dot > 0.5) { best = cand; bestDist = dist; }
+    };
+    for (const bot of this.bots) {
+      if (bot.team === this.localTeam || bot.respawn > 0 || bot.hp <= 0) continue;
+      consider({ type: 'bot', bot, pos: bot.pos.clone() });
+    }
+    for (const rc of this._remoteCandidates()) consider(rc);
+    if (!best) return false;
+    if (best.type === 'bot') {
+      const bot = best.bot;
+      bot.hp -= dmg;
+      try {
+        const dx = bot.pos.x - pp.x, dz = bot.pos.z - pp.z;
+        const len = Math.hypot(dx, dz) || 1;
+        bot.vel.x += (dx / len) * 8; bot.vel.z += (dz / len) * 8; bot.vel.y = 5;
+      } catch {}
+      if (bot.hp <= 0) this._killBot(bot, 'combat');
+      return true;
+    }
+    const pv = this.player && this.player.vel;
+    const sprinting = !!(pv && this.player.onGround && Math.hypot(pv.x || 0, pv.z || 0) > 6.2);
+    this._send('hit', {
+      targetId: best.id, dmg, fromTeam: this.localTeam, sprint: sprinting,
+      fx: pp.x, fy: pp.y, fz: pp.z,
+    });
+    return true;
+  }
+  _remoteCandidates() {
+    const out = [];
+    const players = this.mp && this.mp.players;
+    if (!players) return out;
+    const tc = this.teamCount;
+    let entries = [];
+    try {
+      if (players instanceof Map) entries = Array.from(players.entries());
+      else if (Array.isArray(players)) entries = players.map((p, i) => [p && p.id !== undefined ? p.id : i, p]);
+      else if (typeof players === 'object') entries = Object.entries(players);
+    } catch { return out; }
+    for (const [rawId, entry] of entries) {
+      const id = parseInt(rawId, 10);
+      if (!Number.isFinite(id)) continue;
+      if (this.mp && this.mp.id !== null && typeof this.mp.id !== 'undefined' && String(id) === String(this.mp.id)) continue;
+      const team = (((id - 1) % tc) + tc) % tc;
+      if (team === this.localTeam) continue;
+      const pos = this._entryPos(entry);
+      if (!pos) continue;
+      out.push({ type: 'remote', id, pos, entry });
+    }
+    return out;
+  }
+  _entryPos(entry) {
+    if (!entry) return null;
+    const candidates = [
+      entry.group && entry.group.position,
+      entry.position,
+      entry.pos,
+      entry.mesh && entry.mesh.position,
+      entry,
+    ];
+    for (const c of candidates) {
+      if (c && Number.isFinite(c.x) && Number.isFinite(c.y) && Number.isFinite(c.z)) {
+        return new THREE.Vector3(c.x, c.y, c.z);
+      }
+    }
+    return null;
+  }
+  applyHit(dmg, fromPos) {
+    if (!this.active || this.ended || this.eliminated || this.respawnTimer > 0 || this.health <= 0) return false;
+    const amount = Number(dmg) || 0;
+    if (amount <= 0) return false;
+    this.health = Math.max(0, this.health - amount);
+    try {
+      const pp = this._playerPosVec();
+      let dx = pp.x - (fromPos && Number.isFinite(fromPos.x) ? fromPos.x : pp.x);
+      let dz = pp.z - (fromPos && Number.isFinite(fromPos.z) ? fromPos.z : pp.z);
+      const len = Math.hypot(dx, dz);
+      if (len > 0.001) { dx /= len; dz /= len; } else { dx = 0; dz = 0; }
+      // Minecraft-style knockback: 8 blocks/s horizontal (10 on a sprint
+      // hit), vertical pop 5.5 — applied as decaying KB velocity so ground
+      // movement doesn't overwrite it next tick.
+      const power = fromPos && fromPos.sprint ? 10 : 8;
+      if (this.player && typeof this.player.applyKnockback === 'function') {
+        this.player.applyKnockback(dx, dz, power, 5.5);
+      } else {
+        const vel = this.player && this.player.vel;
+        if (vel) {
+          if (typeof vel.x === 'number') vel.x += dx * power;
+          if (typeof vel.z === 'number') vel.z += dz * power;
+          vel.y = Math.max(vel.y || 0, 5.5);
+        }
+      }
+    } catch {}
+    if (this.health <= 0) this.die('combat');
+    this._updateHud(true);
+    return true;
+  }
+  damagePlayer(dmg, fromPos) { return this.applyHit(dmg, fromPos); }
+  die(cause = 'unknown') {
+    if (!this.active || this.ended || this.eliminated || this.respawnTimer > 0) return false;
+    this.health = 0;
+    this.goalTimer = 0;
+    this._send('death', { team: this.localTeam, cause });
+    this._chat('Game', `You died (${cause})`);
+    if (this.mode === 'bedwars') {
+      this.currency.iron = Math.floor((this.currency.iron || 0) / 2);
+      this.currency.gold = Math.floor((this.currency.gold || 0) / 2);
+      if (!this.bedsAlive[this.localTeam]) {
+        this.eliminated = true;
+        this.spectator = true;
+        this.respawnTimer = 0;
+        try { if (this.player) this.player.fly = true; } catch {}
+        this._bannerText = 'Eliminated! Spectating...';
+      } else {
+        this.respawnTimer = 5;
+        try { if (this.player) this.player.fly = true; } catch {}
+      }
+    } else {
+      this.respawnTimer = 3;
+      try { if (this.player) this.player.fly = true; } catch {}
+    }
+    this._updateHud(true);
+    return true;
+  }
+  respawnLocal() {
+    if (!this.active) return false;
+    const spawn = this._spawnFor(this.localTeam);
+    this._teleportPlayer(spawn.pos, spawn.yaw);
+    this.health = 20;
+    this.respawnTimer = 0;
+    this.goalTimer = 0;
+    if (this.eliminated) {
+      this.spectator = true;
+      try { if (this.player) this.player.fly = true; } catch {}
+    } else {
+      this.spectator = false;
+      try { if (this.player) this.player.fly = false; } catch {}
+    }
+    this._updateHud(true);
+    return true;
+  }
+
+  // ---- win / beds / goals -------------------------------------------------------------
+  _checkWin() {
+    if (!this.active || this.ended) return -1;
+    if (this.mode === 'bridge') {
+      for (let t = 0; t < 2; t++) {
+        if ((this.scores[t] || 0) >= 5) {
+          this.ended = true; this.winner = t;
+          this._bannerText = t === this.localTeam ? 'Victory! 🏆' : `${this._teamName(t)} wins!`;
+          this._chat('The Bridge', this._bannerText);
+          this._updateHud(true);
+          return t;
+        }
+      }
+      return -1;
+    }
+    const alive = [];
+    for (let t = 0; t < this.teamCount; t++) if (this.bedsAlive[t]) alive.push(t);
+    if (alive.length === 1) {
+      this.ended = true; this.winner = alive[0];
+      this._bannerText = alive[0] === this.localTeam ? 'Victory! 🏆' : `${this._teamName(alive[0])} wins!`;
+      this._chat('BedWars', this._bannerText);
+      this._updateHud(true);
+      return alive[0];
+    }
+    if (alive.length === 0) {
+      this.ended = true; this.winner = -1; this._bannerText = 'Draw!';
+      this._updateHud(true);
+    }
+    return -1;
+  }
+  _checkBeds() {
+    if (this.mode !== 'bedwars' || !this.world || typeof this.world.getBlock !== 'function') return;
+    for (let t = 0; t < this.teamCount; t++) {
+      if (!this.bedsAlive[t]) continue;
+      const bp = this._bedPos(t);
+      if (!bp) continue;
+      let cur;
+      try { cur = this.world.getBlock(bp.x, bp.y, bp.z); } catch { continue; }
+      if (cur === BLOCK.AIR) {
+        this.bedsAlive[t] = false;
+        this._send('bed', { team: t });
+        this._chat('BedWars', `${this._teamName(t)} Bed destroyed!`);
+        this._checkWin();
+      }
+    }
+  }
+  _resetPositions() {
+    const spawn = this._spawnFor(this.localTeam);
+    this._teleportPlayer(spawn.pos, spawn.yaw);
+    if (this.health > 0 && !this.eliminated) this.health = 20;
+    this.goalTimer = 0;
+    for (const bot of this.bots) {
+      bot.hp = 20; bot.respawn = 0; bot.atkCd = 0; bot.wpIndex = 0;
+      try { bot.pos.copy(bot.spawn); bot.vel.set(0, 0, 0); if (bot.group) { bot.group.visible = true; bot.group.position.copy(bot.pos); } } catch {}
+    }
+  }
+  _updateBridgeGoal(dt) {
+    if (this.mode !== 'bridge' || this.ended || this.eliminated || this.respawnTimer > 0 || this.health <= 0) return;
+    const zone = this._portalZone(1 - this.localTeam);
+    const p = this._playerPosVec();
+    const inside = p.x >= zone.minX - 0.5 && p.x <= zone.maxX + 0.5 &&
+      p.y >= 42 && p.y < 46 &&
+      p.z >= zone.minZ - 0.5 && p.z <= zone.maxZ + 0.5;
+    if (inside) this.goalTimer += dt; else this.goalTimer = Math.max(0, this.goalTimer - dt);
+    if (this.goalTimer >= 0.4) {
+      this.goalTimer = 0;
+      this.scores[this.localTeam] = (this.scores[this.localTeam] || 0) + 1;
+      this._send('goal', { team: this.localTeam });
+      this._chat('The Bridge', `${this._teamName(this.localTeam)} scored! ${this.scores[0]} - ${this.scores[1]}`);
+      this._bannerText = `${this._teamName(this.localTeam)} scored! ${this.scores[0]} - ${this.scores[1]}`;
+      this._bannerTimer = 2;
+      this._resetPositions();
+      this._checkWin();
+      this._updateHud(true);
+    }
+  }
+
+  // ---- remote events ---------------------------------------------------------------------
+  // ---- Bridge: east platform slowly slides west until the bridge rows touch
+  _isHostStep() {
+    if (!this._isConnected()) return true;
+    if (this.localTeam === 0) return true;
+    // Blue drives only if no red player is present.
+    return !this._remoteCandidates().some((r) => ((((parseInt(r.id, 10) - 1) % 2) + 2) % 2) === 0);
+  }
+  _shiftEastIsland() {
+    if (this.mode !== 'bridge') return;
+    const shift = this.eastShift || 0;
+    if (shift >= 41) return;
+    const x0 = 101 - shift, x1 = 140;
+    const cells = [];
+    try {
+      for (let x = x0; x <= x1; x++) for (let y = 0; y <= 54; y++) for (let z = 70; z <= 90; z++) {
+        const id = this.world.getBlock(x, y, z);
+        if (id) cells.push([x, y, z, id]);
+      }
+    } catch { return; }
+    for (const [x, y, z] of cells) this._set(x, y, z, BLOCK.AIR);
+    for (const [x, y, z, id] of cells) this._set(x - 1, y, z, id);
+    this.eastShift = shift + 1;
+    try {
+      const p = this._playerRawPos();
+      if (p && p.x >= x0) p.x -= 1;
+    } catch {}
+    for (const bot of this.bots) {
+      try {
+        if (bot.team === 1) {
+          bot.pos.x -= 1; bot.spawn.x -= 1;
+          if (bot.group) bot.group.position.x -= 1;
+        }
+      } catch {}
+    }
+    try {
+      const players = this.mp && this.mp.players;
+      const entries = players instanceof Map ? players.values() : [];
+      for (const e of entries) {
+        const g = e && e.group;
+        if (g && g.position && g.position.x >= x0) {
+          g.position.x -= 1;
+          if (e.target) e.target.x -= 1;
+        }
+      }
+    } catch {}
+    try { if (this.world) this.world.dirty = true; } catch {}
+  }
+
+  onRemoteEvent(type, data = {}) {
+    if (!data || typeof data !== 'object') data = {};
+    switch (type) {
+      case 'bed': {
+        const t = parseInt(data.team, 10);
+        if (Number.isFinite(t) && this.bedsAlive[t]) {
+          this.bedsAlive[t] = false;
+          this._chat('BedWars', `${this._teamName(t)} Bed destroyed!`);
+          this._checkWin();
+          this._updateHud(true);
+        }
+        break;
+      }
+      case 'goal': {
+        const t = parseInt(data.team, 10);
+        if (Number.isFinite(t)) {
+          this.scores[t] = (this.scores[t] || 0) + 1;
+          this._chat('The Bridge', `${this._teamName(t)} scored! ${this.scores[0]} - ${this.scores[1]}`);
+          this._bannerText = `${this._teamName(t)} scored! ${this.scores[0]} - ${this.scores[1]}`;
+          this._bannerTimer = 2;
+          this._resetPositions();
+          this._checkWin();
+          this._updateHud(true);
+        }
+        break;
+      }
+      case 'hit': {
+        const myId = this.mp ? this.mp.id : undefined;
+        if (myId !== undefined && myId !== null && String(data.targetId) === String(myId)) {
+          const fp = new THREE.Vector3(data.fx || 0, data.fy || 0, data.fz || 0);
+          fp.sprint = !!data.sprint;
+          this.applyHit(data.dmg !== undefined ? data.dmg : 3, fp);
+        }
+        break;
+      }
+      case 'death': {
+        const who = data.name || data.playerName || (data.team !== undefined && data.team !== null ? this._teamName(parseInt(data.team, 10)) : 'Player');
+        this._chat('Game', `${who} died (${data.cause || 'unknown'})`);
+        break;
+      }
+      case 'shift': {
+        if (this.mode === 'bridge') this._shiftEastIsland();
+        break;
+      }
+      case 'reset': {
+        if (this.mode) this.start(this.mode, { bots: this._botsArg, silent: true });
+        break;
+      }
+      default: break;
+    }
+  }
+
+  // ---- HUD --------------------------------------------------------------------------------
+  _updateHud(force = false) {
+    if (typeof document === 'undefined') return;
+    const hud = this._el('mode-hud');
+    const title = this._el('mode-title');
+    const status = this._el('mode-status');
+    const currency = this._el('mode-currency');
+    const banner = this._el('mode-banner');
+    if (this.active) this._showEl(hud); else this._hideEl(hud);
+    if (title) { try { title.textContent = this.mode === 'bridge' ? 'The Bridge' : 'BedWars'; } catch {} }
+    if (status) {
+      try {
+        if (this._statusTimer > 0 && this._statusText) status.textContent = this._statusText;
+        else if (this.mode === 'bridge') status.textContent = `Score ${this.scores[0] || 0} - ${this.scores[1] || 0} first to 5`;
+        else {
+          const beds = this._teams().map((t, i) => `${t.name[0]}${this.bedsAlive[i] ? '✓' : '✗'}`).join(' ');
+          status.textContent = `You are ${this._teamName(this.localTeam)} | Beds: ${beds}`;
+        }
+      } catch {}
+    }
+    if (currency) {
+      try {
+        if (this.mode === 'bridge') currency.textContent = `❤ ${Math.ceil(this.health)}  Score ${this.scores[0] || 0} - ${this.scores[1] || 0}`;
+        else currency.textContent = `⛓ ${this.currency.iron || 0}  🥇 ${this.currency.gold || 0}  💎 ${this.currency.diamond || 0}  💚 ${this.currency.emerald || 0}  ❤ ${Math.ceil(this.health)}  Sword Lv${this.swordLvl} Pick Lv${this.pickLvl}`;
+      } catch {}
+    }
+    const heartsEl = this._el('mode-hearts');
+    if (heartsEl) {
+      try {
+        const hp = Math.max(0, Math.min(20, Math.ceil(this.health)));
+        let html = '';
+        for (let i = 0; i < 10; i++) {
+          const v = hp - i * 2;
+          html += `<span class="heart ${v >= 2 ? 'full' : v === 1 ? 'half' : 'empty'}">♥</span>`;
+        }
+        heartsEl.innerHTML = html;
+      } catch {}
+    }
+    if (banner) {
+      let text = '';
+      if (this.ended && this._bannerText) text = this._bannerText;
+      else if (this.eliminated) text = 'Eliminated! Spectating...';
+      else if (this.respawnTimer > 0) text = `Respawning in ${Math.ceil(this.respawnTimer)}...`;
+      else if (this._bannerTimer > 0 && this._bannerText) text = this._bannerText;
+      try { banner.textContent = text; } catch {}
+      if (text) this._showEl(banner); else this._hideEl(banner);
+    }
+  }
+
+  // ---- main update ---------------------------------------------------------------------------
+  update(dt) {
+    if (!this.active) return;
+    if (!Number.isFinite(dt) || dt <= 0) return;
+    dt = Math.min(dt, 10);
+    this._time += dt;
+    if (this._statusTimer > 0) this._statusTimer = Math.max(0, this._statusTimer - dt);
+    if (this._bannerTimer > 0) this._bannerTimer = Math.max(0, this._bannerTimer - dt);
+
+    // Respawn countdown: hover locked at spawn, then respawn.
+    if (this.respawnTimer > 0) {
+      this.respawnTimer -= dt;
+      const spawn = this._spawnFor(this.localTeam);
+      this._teleportPlayer(spawn.pos, spawn.yaw);
+      try { if (this.player) this.player.fly = true; } catch {}
+      this._zeroVel();
+      if (this.respawnTimer <= 0) this.respawnLocal();
+    } else if (!this.eliminated && this.health > 0) {
+      const pp = this._playerPosVec();
+      if (pp.y < 38) this.die('void');
+    }
+
+    if (!this.ended) {
+      this._updateGenerators(dt);
+      this._bedTimer += dt;
+      if (this._bedTimer >= 0.3) { this._bedTimer = 0; this._checkBeds(); }
+      this._updateBridgeGoal(dt);
+    }
+    // Bridge: east platform slides west until the bridge rows touch.
+    if (this.mode === 'bridge' && !this.ended && (this.eastShift || 0) < 41) {
+      this._shiftTimer = (this._shiftTimer || 0) + dt;
+      if (this._shiftTimer >= 0.6) {
+        this._shiftTimer = 0;
+        if (this._isHostStep()) {
+          this._shiftEastIsland();
+          this._send('shift', {});
+        }
+      }
+    }
+    this._updateBots(dt);
+
+    this._hudTimer += dt;
+    if (this._hudTimer >= 0.25) { this._hudTimer = 0; this._updateHud(); }
+  }
+}

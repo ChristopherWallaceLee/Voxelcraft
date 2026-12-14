@@ -8,9 +8,9 @@ import * as THREE from 'three';
 import { BLOCK, BLOCK_DEFS, DIRS } from './blocks.js';
 import { getTileUV, createAtlasTexture } from './textures.js';
 
-export const WORLD_X = 96;
-export const WORLD_Y = 48;
-export const WORLD_Z = 96;
+export const WORLD_X = 160;
+export const WORLD_Y = 64;
+export const WORLD_Z = 160;
 export const WATER_LEVEL = 17;
 
 // ---------------------------------------------------------------------------
@@ -261,7 +261,13 @@ export class VoxelWorld {
 
     // Spawn from the terrain surface (stored heights), before trees — a
     // tree at the spawn column must not move the spawn point.
-    this.spawn = { x: 48, z: 48, y: heights[48 + 48 * WORLD_X] };
+    const spawnX = Math.floor(WORLD_X / 2);
+    const spawnZ = Math.floor(WORLD_Z / 2);
+    this.spawn = {
+      x: spawnX,
+      z: spawnZ,
+      y: heights[spawnX + spawnZ * WORLD_X],
+    };
 
     // Trees: ~1.2% of eligible grass columns, at least 3 blocks from any
     // edge (so the 5x5 canopy fits), and with spacing between trunks
@@ -320,6 +326,343 @@ export class VoxelWorld {
           this.data[this.idx(x, y, z)] = BLOCK.LOG;
         }
       }
+    }
+
+    // --- Seeded structures (after trees) ---------------------------------
+    // Placed deterministically from `rng`: on land (surface GRASS/SAND and
+    // h > WATER_LEVEL), with their whole flattened footprint more than 10
+    // blocks (Chebyshev) from the centre spawn and at least 18 blocks
+    // (Chebyshev) between structure centres. Each footprint is flattened
+    // to a floor at its median terrain height, so structure floors are
+    // solid and walkable; doors/openings are 2 blocks high.
+    // SANDSTONE (74) / GEN_GOLD (87) come from the block registry when
+    // present; fall back to SAND / REDSTONE_BLOCK so the pyramid still
+    // renders and collides if those ids have no definition yet.
+    const SANDSTONE =
+      BLOCK.SANDSTONE != null && BLOCK_DEFS[BLOCK.SANDSTONE]
+        ? BLOCK.SANDSTONE
+        : BLOCK.SAND;
+    const GEN_GOLD =
+      BLOCK.GEN_GOLD != null && BLOCK_DEFS[BLOCK.GEN_GOLD]
+        ? BLOCK.GEN_GOLD
+        : BLOCK.REDSTONE_BLOCK;
+
+    const setB = (x, y, z, id) => {
+      if (this.inBounds(x, y, z)) this.data[this.idx(x, y, z)] = id;
+    };
+    const fillSq = (cx, cz, y, half, id) => {
+      for (let dx = -half; dx <= half; dx++) {
+        for (let dz = -half; dz <= half; dz++) {
+          setB(cx + dx, y, cz + dz, id);
+        }
+      }
+    };
+
+    const placedStructures = [];
+
+    const medianHeight = (cx, cz, half) => {
+      const vals = [];
+      for (let dx = -half; dx <= half; dx++) {
+        for (let dz = -half; dz <= half; dz++) {
+          vals.push(heights[cx + dx + (cz + dz) * WORLD_X]);
+        }
+      }
+      vals.sort((a, b) => a - b);
+      const med = vals[Math.floor(vals.length / 2)] ?? WATER_LEVEL + 2;
+      return clamp(med, WATER_LEVEL + 1, WORLD_Y - 20);
+    };
+
+    const footprintStats = (cx, cz, half) => {
+      let min = Infinity;
+      let max = -Infinity;
+      let allLand = true;
+      for (let dx = -half; dx <= half; dx++) {
+        for (let dz = -half; dz <= half; dz++) {
+          const x = cx + dx;
+          const z = cz + dz;
+          const h = heights[x + z * WORLD_X];
+          if (h < min) min = h;
+          if (h > max) max = h;
+          const surf = this.getBlock(x, h, z);
+          if (h <= WATER_LEVEL || (surf !== BLOCK.GRASS && surf !== BLOCK.SAND)) {
+            allLand = false;
+          }
+        }
+      }
+      return { min, max, allLand, range: max - min };
+    };
+
+    const centreIsLand = (cx, cz) => {
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dz = -1; dz <= 1; dz++) {
+          const x = cx + dx;
+          const z = cz + dz;
+          const h = heights[x + z * WORLD_X];
+          const surf = this.getBlock(x, h, z);
+          if (h <= WATER_LEVEL || (surf !== BLOCK.GRASS && surf !== BLOCK.SAND)) {
+            return false;
+          }
+        }
+      }
+      return true;
+    };
+
+    const findSpot = (flattenHalf) => {
+      const margin = flattenHalf + 2;
+      const awayFromSpawnAndOthers = (x, z) => {
+        // Whole footprint stays >10 (Chebyshev) from the spawn column.
+        if (Math.max(Math.abs(x - spawnX), Math.abs(z - spawnZ)) <= 10 + flattenHalf + 1) {
+          return false;
+        }
+        return placedStructures.every(
+          (p) => Math.max(Math.abs(x - p.x), Math.abs(z - p.z)) >= 18,
+        );
+      };
+      // Passes relax land strictness only if the stricter ones find nothing.
+      const passes = [
+        (x, z) => {
+          const s = footprintStats(x, z, flattenHalf);
+          return s.allLand && s.range <= 8;
+        },
+        (x, z) => {
+          const s = footprintStats(x, z, flattenHalf);
+          return s.allLand && s.range <= 14;
+        },
+        (x, z) => centreIsLand(x, z),
+      ];
+      for (let pass = 0; pass < passes.length; pass++) {
+        for (let attempt = 0; attempt < 900; attempt++) {
+          const x = margin + Math.floor(rng() * (WORLD_X - 2 * margin));
+          const z = margin + Math.floor(rng() * (WORLD_Z - 2 * margin));
+          if (!awayFromSpawnAndOthers(x, z)) continue;
+          if (!passes[pass](x, z)) continue;
+          return { x, z, baseY: medianHeight(x, z, flattenHalf) };
+        }
+      }
+      // Deterministic grid fallback (spacing/spawn still honoured; the
+      // flatten step below raises/fills the footprint to a solid floor).
+      for (let x = margin; x < WORLD_X - margin; x += 5) {
+        for (let z = margin; z < WORLD_Z - margin; z += 5) {
+          if (!awayFromSpawnAndOthers(x, z)) continue;
+          return { x, z, baseY: medianHeight(x, z, flattenHalf) };
+        }
+      }
+      return null;
+    };
+
+    // Flatten a square footprint to `baseY`: fill below with dirt, clear
+    // everything above (trees/canopies included), lay the floor block at
+    // `baseY`, and record the new height so later checks stay truthful.
+    const flattenTo = (cx, cz, half, baseY, floor) => {
+      for (let dx = -half; dx <= half; dx++) {
+        for (let dz = -half; dz <= half; dz++) {
+          const x = cx + dx;
+          const z = cz + dz;
+          if (!this.inBounds(x, baseY, z)) continue;
+          const hi = x + z * WORLD_X;
+          const h = heights[hi];
+          for (let y = h + 1; y < baseY; y++) setB(x, y, z, BLOCK.DIRT);
+          for (let y = baseY + 1; y < WORLD_Y; y++) setB(x, y, z, BLOCK.AIR);
+          setB(x, baseY, z, typeof floor === 'function' ? floor(x, z) : floor);
+          heights[hi] = baseY;
+        }
+      }
+    };
+
+    const buildHouse = (cx, cz, baseY, variant) => {
+      const wallMat = variant === 1 ? BLOCK.STONE_BRICK : BLOCK.PLANKS;
+      for (let dx = -3; dx <= 3; dx++) {
+        for (let dz = -3; dz <= 3; dz++) {
+          if (Math.max(Math.abs(dx), Math.abs(dz)) !== 3) continue;
+          const isCorner = Math.abs(dx) === 3 && Math.abs(dz) === 3;
+          const mat = isCorner ? BLOCK.LOG : wallMat;
+          for (let dy = 1; dy <= 3; dy++) setB(cx + dx, baseY + dy, cz + dz, mat);
+        }
+      }
+      // Glass windows (y+2) on every side; south windows flank the door.
+      const windows = [[0, -3], [3, 0], [-3, 0], [-2, 3], [2, 3]];
+      for (const [dx, dz] of windows) setB(cx + dx, baseY + 2, cz + dz, BLOCK.GLASS);
+      if (variant === 1) setB(cx, baseY + 2, cz - 3, BLOCK.GLASS);
+      // Door: 2-high opening in the south wall (lintel block above stays).
+      setB(cx, baseY + 1, cz + 3, BLOCK.AIR);
+      setB(cx, baseY + 2, cz + 3, BLOCK.AIR);
+      // Sparse corner furniture, clear of the door path.
+      setB(cx - 2, baseY + 1, cz - 2, BLOCK.COBBLESTONE);
+      setB(cx + 2, baseY + 1, cz - 2, BLOCK.LOG);
+      // Stepped plank roof with log trim/cap.
+      fillSq(cx, cz, baseY + 4, 4, BLOCK.PLANKS);
+      fillSq(cx, cz, baseY + 5, 3, BLOCK.PLANKS);
+      fillSq(cx, cz, baseY + 6, 2, BLOCK.PLANKS);
+      fillSq(cx, cz, baseY + 7, 1, BLOCK.LOG);
+      setB(cx, baseY + 8, cz, BLOCK.LOG);
+    };
+
+    const buildTower = (cx, cz, baseY) => {
+      // Hollow 7x7 stone-brick tower, walls baseY+1 .. baseY+11.
+      for (let dx = -3; dx <= 3; dx++) {
+        for (let dz = -3; dz <= 3; dz++) {
+          if (Math.max(Math.abs(dx), Math.abs(dz)) !== 3) continue;
+          for (let dy = 1; dy <= 11; dy++) {
+            setB(cx + dx, baseY + dy, cz + dz, BLOCK.STONE_BRICK);
+          }
+        }
+      }
+      const windows = [
+        [0, -3, 6], [0, -3, 9], [3, 0, 6], [3, 0, 9],
+        [-3, 0, 6], [-3, 0, 9], [-2, 3, 6], [2, 3, 6],
+      ];
+      for (const [dx, dz, dy] of windows) {
+        setB(cx + dx, baseY + dy, cz + dz, BLOCK.GLASS);
+      }
+      // Door: 2-high opening in the south wall.
+      setB(cx, baseY + 1, cz + 3, BLOCK.AIR);
+      setB(cx, baseY + 2, cz + 3, BLOCK.AIR);
+      // Interior staircase spiralling up the walls to the top platform.
+      const stairs = [
+        [2, 2, 1], [2, 1, 2], [2, 0, 3], [2, -1, 4], [2, -2, 5],
+        [1, -2, 6], [0, -2, 7], [-1, -2, 8], [-2, -2, 9],
+        [-2, -1, 10], [-2, 0, 11],
+      ];
+      for (const [dx, dz, dy] of stairs) {
+        setB(cx + dx, baseY + dy, cz + dz, BLOCK.STONE_BRICK);
+      }
+      // Top platform at baseY+12, with an exit hole over the last steps
+      // (jump south onto the platform block at (-2,+1)).
+      for (let dx = -3; dx <= 3; dx++) {
+        for (let dz = -3; dz <= 3; dz++) {
+          if (dx === -2 && (dz === -1 || dz === 0)) continue;
+          setB(cx + dx, baseY + 12, cz + dz, BLOCK.STONE_BRICK);
+        }
+      }
+      // Crenellations around the platform edge, caps on the corners.
+      for (let dx = -3; dx <= 3; dx++) {
+        for (let dz = -3; dz <= 3; dz++) {
+          if (Math.max(Math.abs(dx), Math.abs(dz)) !== 3) continue;
+          if (((dx + dz) & 1) === 0) setB(cx + dx, baseY + 13, cz + dz, BLOCK.STONE_BRICK);
+        }
+      }
+      for (const sx of [-3, 3]) {
+        for (const sz of [-3, 3]) setB(cx + sx, baseY + 14, cz + sz, BLOCK.STONE_BRICK);
+      }
+    };
+
+    const buildPyramid = (cx, cz, baseY) => {
+      // Solid stepped pyramid: 11x11 base shrinking by 1 every layer.
+      for (let i = 0; i < 5; i++) {
+        fillSq(cx, cz, baseY + 1 + i, 5 - i, SANDSTONE);
+      }
+      setB(cx, baseY + 6, cz, SANDSTONE);
+      // Entrance tunnel (1 wide, 2 high) from the south face to the chamber.
+      for (let dz = 1; dz <= 5; dz++) {
+        setB(cx, baseY + 1, cz + dz, BLOCK.AIR);
+        setB(cx, baseY + 2, cz + dz, BLOCK.AIR);
+      }
+      // Interior chamber (3x3, 2 high) at the centre.
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dz = -1; dz <= 1; dz++) {
+          setB(cx + dx, baseY + 1, cz + dz, BLOCK.AIR);
+          setB(cx + dx, baseY + 2, cz + dz, BLOCK.AIR);
+        }
+      }
+      // Treasure along the chamber's back wall + one pedestal block.
+      setB(cx - 1, baseY + 1, cz - 1, GEN_GOLD);
+      setB(cx, baseY + 1, cz - 1, GEN_GOLD);
+      setB(cx + 1, baseY + 1, cz - 1, GEN_GOLD);
+      setB(cx, baseY + 1, cz, GEN_GOLD);
+      // Gateway pillars + lintel framing the tunnel entrance (on the
+      // flattened apron just south of the pyramid base).
+      for (const sx of [-1, 1]) {
+        setB(cx + sx, baseY + 1, cz + 6, SANDSTONE);
+        setB(cx + sx, baseY + 2, cz + 6, SANDSTONE);
+      }
+      for (let dx = -1; dx <= 1; dx++) setB(cx + dx, baseY + 3, cz + 6, SANDSTONE);
+    };
+
+    const buildRuin = (cx, cz, baseY) => {
+      // Scattered rubble first; pillars/walls below overwrite it.
+      const rubble = [BLOCK.COBBLESTONE, BLOCK.STONE_BRICK, BLOCK.GRAVEL];
+      for (let i = 0; i < 16; i++) {
+        const rx = cx - 3 + Math.floor(rng() * 7);
+        const rz = cz - 3 + Math.floor(rng() * 7);
+        setB(rx, baseY + 1, rz, rubble[Math.floor(rng() * rubble.length)]);
+      }
+      const pillar = (dx, dz, h, topId) => {
+        for (let dy = 1; dy <= h; dy++) {
+          setB(cx + dx, baseY + dy, cz + dz, dy === h && topId ? topId : BLOCK.STONE_BRICK);
+        }
+      };
+      // Broken corner/side pillars of varying height.
+      const pillarSpots = [
+        [-4, -4], [4, -4], [-4, 4], [4, 4], [0, -4], [-4, 0], [4, 0],
+      ];
+      for (const [dx, dz] of pillarSpots) {
+        pillar(dx, dz, 2 + Math.floor(rng() * 4), BLOCK.COBBLESTONE);
+      }
+      // Stubby broken central pillar cluster.
+      pillar(0, -1, 3, BLOCK.COBBLESTONE);
+      pillar(1, -1, 2, BLOCK.COBBLESTONE);
+      // Broken perimeter wall runs (west + north) and a south stub.
+      for (let dz = -4; dz <= -1; dz++) {
+        if (dz === -2) continue; // breach in the west wall
+        const h = rng() < 0.5 ? 2 : 1;
+        for (let dy = 1; dy <= h; dy++) setB(cx - 4, baseY + dy, cz + dz, BLOCK.STONE_BRICK);
+      }
+      for (let dx = -3; dx <= 0; dx++) {
+        const h = rng() < 0.5 ? 2 : 1;
+        for (let dy = 1; dy <= h; dy++) setB(cx + dx, baseY + dy, cz - 4, BLOCK.STONE_BRICK);
+      }
+      for (let dx = 2; dx <= 4; dx++) setB(cx + dx, baseY + 1, cz + 4, BLOCK.STONE_BRICK);
+      // Fallen column lying on the floor.
+      for (let dx = -1; dx <= 1; dx++) setB(cx + dx, baseY + 1, cz + 2, BLOCK.STONE_BRICK);
+    };
+
+    const buildWell = (cx, cz, baseY) => {
+      // Cobble ring (3x3 perimeter) with a south entrance gap at ground
+      // level, log corner posts, and a stepped plank roof. The centre
+      // cell holds water over the solid cobble floor.
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dz = -1; dz <= 1; dz++) {
+          if (Math.max(Math.abs(dx), Math.abs(dz)) !== 1) continue;
+          if (dx === 0 && dz === 1) continue; // entrance gap
+          setB(cx + dx, baseY + 1, cz + dz, BLOCK.COBBLESTONE);
+        }
+      }
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          for (let dy = 1; dy <= 3; dy++) setB(cx + sx, baseY + dy, cz + sz, BLOCK.LOG);
+        }
+      }
+      setB(cx, baseY + 1, cz, BLOCK.WATER);
+      fillSq(cx, cz, baseY + 4, 2, BLOCK.PLANKS);
+      fillSq(cx, cz, baseY + 5, 1, BLOCK.PLANKS);
+      setB(cx, baseY + 6, cz, BLOCK.LOG);
+    };
+
+    // Largest footprints first so they get first pick of flat land.
+    const structureDefs = [
+      { kind: 'pyramid', flattenHalf: 6, floor: SANDSTONE },
+      { kind: 'tower', flattenHalf: 4, floor: BLOCK.STONE_BRICK },
+      { kind: 'house', flattenHalf: 4, floor: BLOCK.PLANKS, variant: 0 },
+      { kind: 'house', flattenHalf: 4, floor: BLOCK.STONE_BRICK, variant: 1 },
+      { kind: 'house', flattenHalf: 4, floor: BLOCK.PLANKS, variant: 2 },
+      {
+        kind: 'ruin',
+        flattenHalf: 4,
+        floor: (x, z) => ((x * 31 + z * 17) % 5 === 0 ? BLOCK.GRAVEL : BLOCK.COBBLESTONE),
+      },
+      { kind: 'well', flattenHalf: 3, floor: BLOCK.COBBLESTONE },
+    ];
+
+    for (const def of structureDefs) {
+      const spot = findSpot(def.flattenHalf);
+      if (!spot) continue;
+      placedStructures.push({ x: spot.x, z: spot.z, kind: def.kind });
+      flattenTo(spot.x, spot.z, def.flattenHalf, spot.baseY, def.floor);
+      if (def.kind === 'house') buildHouse(spot.x, spot.z, spot.baseY, def.variant ?? 0);
+      else if (def.kind === 'tower') buildTower(spot.x, spot.z, spot.baseY);
+      else if (def.kind === 'pyramid') buildPyramid(spot.x, spot.z, spot.baseY);
+      else if (def.kind === 'ruin') buildRuin(spot.x, spot.z, spot.baseY);
+      else if (def.kind === 'well') buildWell(spot.x, spot.z, spot.baseY);
     }
 
     this.dirty = true;

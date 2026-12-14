@@ -4,8 +4,10 @@ A tiny Minecraft clone running entirely in the browser using Three.js.
 
 ## Features
 
-- **Full world generation** – 96 × 48 × 96 voxel world (fBm value-noise heights) with random or seeded generation: lakes with sand beaches, snow-capped peaks, gravel pockets, and oak-like trees
-- **Procedural textures** – all 17 block textures drawn in code as 16×16 pixel art on a canvas atlas (no image assets)
+- **Full world generation** – 160 × 64 × 160 voxel world (fBm value-noise heights) with random or seeded generation: lakes with sand beaches, snow-capped peaks, gravel pockets, oak-like trees, and seeded structures (houses, a tower, a pyramid, ruins)
+- **Procedural textures** – all block textures drawn in code as 16×16 pixel art on a canvas atlas (no image assets)
+- **Breaking animations** – hold LMB to break: crack stages grow on the block, it shakes, then it bursts into particles; hardness varies by block (obsidian is slow, dirt is fast)
+- **Game modes** – pick on the menu (or `?mode=bedwars` / `?mode=bridge`): **Normal** creative world; **BedWars** – 4 team islands, protect your bed, collect iron/gold from generators (diamonds at mid), buy blocks/upgrades in the shop (**B**), bridge to enemy islands, break their beds, last team with a bed wins (void = death, 5s respawn while your bed lives); **The Bridge** (Hypixel-style) – two islands and a narrow bridge, score by reaching the opponent's portal, first to 5 wins. Tick **Bots** on the menu for practice opponents when playing solo (real players on the same server use team slots automatically)
 - **Real physics** – AABB voxel collision, gravity, jumping, sprinting, and a fly mode
 - **Persistence** – Edits saved to `localStorage 'voxelcraft-save-v1'` keyed by seed; reload on matching seed
 - **Day/night cycle** – 5‑minute sky gradient, orbiting sun, fading hemi/dir lights
@@ -28,7 +30,9 @@ A tiny Minecraft clone running entirely in the browser using Three.js.
 | Jump | Space |
 | Sprint | Shift (hold) |
 | Fly toggle | F |
-| Break block | Left Mouse Button (LMB) |
+| Break block | Hold Left Mouse Button (LMB) |
+| Attack player/bot | Left Mouse Button (aim at them, in BedWars/Bridge modes) |
+| Shop (BedWars) | B |
 | Place block | Right Mouse Button (RMB) |
 | Pick block | Middle Mouse Button (MMB) |
 | Select hotbar slot | 1–9 keys or scroll wheel |

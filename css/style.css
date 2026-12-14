@@ -278,6 +278,32 @@ body::after {
     z-index: 60;
 }
 
+#mode-hearts {
+    font-size: 18px;
+    letter-spacing: 1px;
+    margin-top: 2px;
+}
+
+#mode-hearts .heart {
+    text-shadow: 1px 1px 0 #000;
+}
+
+#mode-hearts .heart.full {
+    color: #e02020;
+}
+
+#mode-hearts .heart.half {
+    background: linear-gradient(90deg, #e02020 50%, #3a3a3a 50%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    color: transparent;
+}
+
+#mode-hearts .heart.empty {
+    color: #3a3a3a;
+}
+
 #hotbar {
     position: absolute;
     bottom: 10px;
@@ -363,7 +389,138 @@ body::after {
     text-shadow: 0 1px 2px rgba(0,0,0,0.7);
 }
 
-/* === Inventory (Minecraft-style) === */
+/* === Mode HUD === */
+#mode-hud {
+    position: fixed;
+    top: 8px;
+    left: 50%;
+    transform: translateX(-50%);
+    pointer-events: none;
+    z-index: 40;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+}
+
+#mode-title {
+    font-family: 'Segoe UI', Tahoma, Arial, sans-serif, monospace;
+    font-size: clamp(1.5rem, 4vw, 2.5rem);
+    font-weight: 700;
+    color: #ffd75e;
+    text-shadow: 1px 1px 2px #000;
+}
+
+#mode-banner {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+    z-index: 50;
+    font-family: 'Segoe UI', Tahoma, Arial, sans-serif, monospace;
+    font-size: clamp(3rem, 8vw, 6rem);
+    font-weight: 900;
+    color: #ff6b6b;
+    text-shadow: 2px 2px 4px #000;
+    line-height: 1;
+}
+
+/* === Shop overlay === */
+#shop {
+    position: fixed;
+    inset: 0;
+    z-index: 90;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 0, 0.55);
+    pointer-events: auto;
+}
+
+#shop.hidden {
+    display: none !important;
+}
+
+#shop .inv-panel {
+    background: #c6c6c6;
+    border: 3px solid;
+    border-color: #ffffff #555555 #555555 #ffffff;
+    padding: 14px 16px;
+    max-width: 94vw;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+}
+
+#shop .inv-title {
+    font-family: 'Segoe UI', monospace;
+    font-size: 0.95rem;
+    color: #3f3f3f;
+    margin-bottom: 8px;
+}
+
+#shop-items {
+    display: grid;
+    grid-template-columns: repeat(6, 40px);
+    gap: 4px;
+    justify-content: center;
+    margin-top: 8px;
+}
+
+#shop-item {
+    width: 40px;
+    height: 40px;
+    background: #8b8b8b;
+    border: 2px solid;
+    border-color: #373737 #ffffff #ffffff #373737;
+    box-sizing: border-box;
+    cursor: pointer;
+    position: relative;
+}
+
+#shop-item img {
+    width: 100%;
+    height: 100%;
+    image-rendering: pixelated;
+    display: block;
+}
+
+#shop-item:hover {
+    background: #a8a8a8;
+}
+
+#shop-item.selected {
+    box-shadow: inset 0 0 0 3px #ffffff;
+}
+
+/* Mode select styling */
+#mode-select {
+    font-family: 'Segoe UI', monospace;
+    font-size: 0.9rem;
+    padding: 0.45rem 0.6rem;
+    width: 140px;
+    max-width: 80vw;
+    color: #fff;
+    background: #222;
+    border: 2px solid;
+    border-color: #555 #111 #111 #555;
+    outline: none;
+}
+
+#mode-select:focus {
+    border-color: var(--hover-green);
+}
+
+/* Mode selector container */
+#mode-selector {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: 0.5rem;
+}
+
+/* === Mode HUD === */
 #inventory {
     position: fixed;
     inset: 0;
