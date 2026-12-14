@@ -48,6 +48,8 @@ export class GameModes {
     this.swordLvl = 0;
     this.pickLvl = 0;
     this.attackDamage = 4;
+    this._attackCd = 0;
+    this._hurtCd = 0;
     this.bedsAlive = [true, true, true, true];
     this.scores = { 0: 0, 1: 0 };
     this.respawnTimer = 0;
@@ -255,9 +257,7 @@ export class GameModes {
     }
   }
   _portalFrame(x) {
-    for (const z of [78, 82]) for (let y = 42; y <= 45; y++) this._set(x, y, z, BLOCK.OBSIDIAN);
-    for (let z = 78; z <= 82; z++) this._set(x, 45, z, BLOCK.OBSIDIAN);
-    // (portal blocks live in the scoring pit floor, dug by _buildBridge)
+    // No obsidian frame — the scoring pit itself is the goal.
   }
   _buildBridge() {
     this._clearWorld();
@@ -318,6 +318,7 @@ export class GameModes {
     this.health = 20;
     this.currency = { iron: 0, gold: 0, diamond: 0, emerald: 0 };
     this.swordLvl = 0; this.pickLvl = 0; this.attackDamage = 4;
+    this._attackCd = 0; this._hurtCd = 0;
     this.bedsAlive = Array.from({ length: this.teamCount }, () => true);
     this.scores = { 0: 0, 1: 0 };
     this.respawnTimer = 0; this.eliminated = false; this.spectator = false;
@@ -341,7 +342,7 @@ export class GameModes {
     this.attackDamage = 7; // diamond sword
     if (this.mode === 'bridge') {
       // The Bridge: sword + team wool only, every other slot empty.
-      for (let i = 2; i < 25; i++) this._setHotbar(i, null);
+      for (let i = 2; i < 9; i++) this._setHotbar(i, null);
     } else {
       this._setHotbar(2, BLOCK.PLANKS);
       this._setHotbar(3, BLOCK.SANDSTONE);
@@ -652,13 +653,17 @@ export class GameModes {
     }
     for (const rc of this._remoteCandidates()) consider(rc);
     if (!best) return false;
+    // Sword swing cooldown (~0.6s, MC 1.6 atk/s): swing is consumed but no
+    // extra damage/KB — stops click-spam from stacking knockback.
+    if ((this._attackCd || 0) > 0) return true;
+    this._attackCd = 0.6;
     if (best.type === 'bot') {
       const bot = best.bot;
       bot.hp -= dmg;
       try {
         const dx = bot.pos.x - pp.x, dz = bot.pos.z - pp.z;
         const len = Math.hypot(dx, dz) || 1;
-        bot.vel.x += (dx / len) * 8; bot.vel.z += (dz / len) * 8; bot.vel.y = 5;
+        bot.vel.x = (dx / len) * 7.5; bot.vel.z = (dz / len) * 7.5; bot.vel.y = 4.0;
       } catch {}
       if (bot.hp <= 0) this._killBot(bot, 'combat');
       return true;
@@ -714,6 +719,9 @@ export class GameModes {
     if (!this.active || this.ended || this.eliminated || this.respawnTimer > 0 || this.health <= 0) return false;
     const amount = Number(dmg) || 0;
     if (amount <= 0) return false;
+    // Hurt immunity (MC: 10 ticks = 0.5s) — prevents KB stacking/juggling.
+    if ((this._hurtCd || 0) > 0) return false;
+    this._hurtCd = 0.5;
     this.health = Math.max(0, this.health - amount);
     try {
       const pp = this._playerPosVec();
@@ -721,18 +729,18 @@ export class GameModes {
       let dz = pp.z - (fromPos && Number.isFinite(fromPos.z) ? fromPos.z : pp.z);
       const len = Math.hypot(dx, dz);
       if (len > 0.001) { dx /= len; dz /= len; } else { dx = 0; dz = 0; }
-      // Minecraft-style knockback: 8 blocks/s horizontal (10 on a sprint
-      // hit), vertical pop 5.5 — applied as decaying KB velocity so ground
+      // Minecraft-style knockback: 7.5 blocks/s horizontal (9.5 on a sprint
+      // hit), vertical pop 4.0 — applied as decaying KB velocity so ground
       // movement doesn't overwrite it next tick.
-      const power = fromPos && fromPos.sprint ? 11 : 9;
+      const power = fromPos && fromPos.sprint ? 9.5 : 7.5;
       if (this.player && typeof this.player.applyKnockback === 'function') {
-        this.player.applyKnockback(dx, dz, power, 4.2);
+        this.player.applyKnockback(dx, dz, power, 4.0);
       } else {
         const vel = this.player && this.player.vel;
         if (vel) {
           if (typeof vel.x === 'number') vel.x += dx * power;
           if (typeof vel.z === 'number') vel.z += dz * power;
-          vel.y = Math.max(vel.y || 0, 5.5);
+          vel.y = Math.max(vel.y || 0, 4.0);
         }
       }
     } catch {}
@@ -1021,6 +1029,8 @@ export class GameModes {
     let _bridgeWaiting = false;
     if (this._statusTimer > 0) this._statusTimer = Math.max(0, this._statusTimer - dt);
     if (this._bannerTimer > 0) this._bannerTimer = Math.max(0, this._bannerTimer - dt);
+    this._attackCd = Math.max(0, (this._attackCd || 0) - dt);
+    this._hurtCd = Math.max(0, (this._hurtCd || 0) - dt);
 
     // The Bridge: hold players at spawn until 2 are playing AND the two
     // bridge halves have slid together and touch; then a 3s countdown.

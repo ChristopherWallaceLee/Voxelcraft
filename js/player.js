@@ -112,7 +112,7 @@ export class Player {
     if (this.kbX || this.kbZ) {
       this.vel.x += this.kbX;
       this.vel.z += this.kbZ;
-      const decay = Math.exp(-(this.onGround ? 6 : 1.5) * dt);
+      const decay = Math.exp(-(this.onGround ? 9 : 2.2) * dt);
       this.kbX *= decay;
       this.kbZ *= decay;
     }

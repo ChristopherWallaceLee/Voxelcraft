@@ -234,12 +234,12 @@ export class Interaction {
   }
 
   _startBreaking() {
-    if (!this.current) return;
-
-    // Check melee hook
+    // Melee first: swinging at a player over the void has no block behind
+    // them, so checking `current` first made hits over gaps never register.
     if (typeof this.opts.onAttack === 'function' && this.opts.onAttack() === true) {
       return;
     }
+    if (!this.current) return;
 
     const id = this.current.id;
     const hardness = this._getHardness(id);
@@ -509,6 +509,11 @@ export class Interaction {
     } else if (this.highlight) {
       this.highlight.visible = false;
     }
+
+    // Hold-to-swing/break: while LMB is held and no block break is in
+    // progress, retry the melee hook each frame (attack cooldown in modes
+    // paces hits), otherwise start breaking the targeted block.
+    if (this._mouseDown && !this._breaking.active) this._startBreaking();
 
     // Handle breaking progress
     if (this._breaking.active && this._mouseDown) {

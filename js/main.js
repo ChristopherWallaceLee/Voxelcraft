@@ -28,8 +28,8 @@ const $$ = (sel) => document.querySelectorAll(sel);
 
 // ------------------------------------------------------------
 // Global state
-let selectedSlot = 0;           // index in hotbarBlocks (0..9)
-let hotbarBlocks = [...HOTBAR_BLOCKS]; // mutable copy
+let selectedSlot = 0;           // index in hotbarBlocks (0..8, Minecraft-style 9 slots)
+let hotbarBlocks = HOTBAR_BLOCKS.slice(0, 9); // exactly 9 slots, mutable copy
 let editsMap = new Map();       // "x,y,z" -> block id
 let saveTimeout = null;
 let started = false;
@@ -244,7 +244,7 @@ loadSavedEdits();
 function buildHotbar() {
   const hotbarDiv = $("#hotbar");
   hotbarDiv.innerHTML = "";
-  hotbarBlocks.forEach((id, idx) => {
+  hotbarBlocks.slice(0, 9).forEach((id, idx) => { // Minecraft hotbar: exactly 9 slots
     const slot = document.createElement("div");
     slot.className = "slot" + (idx === selectedSlot ? " selected" : "");
     slot.dataset.idx = idx;
@@ -272,12 +272,12 @@ function flashSelectedLabel(name) {
 }
 
 function selectSlot(idx) {
-  // wrap around HOTBAR_BLOCKS length (10 slots)
-  selectedSlot = (idx % HOTBAR_BLOCKS.length + HOTBAR_BLOCKS.length) % HOTBAR_BLOCKS.length;
+  // wrap around the 9 hotbar slots (Minecraft-style)
+  selectedSlot = ((idx % 9) + 9) % 9;
   buildHotbar();
   inventoryUI?.renderHotbarRow();
   const def = getBlockDef(hotbarBlocks[selectedSlot]);
-  flashSelectedLabel(def.name);
+  flashSelectedLabel(def ? def.name : "Empty");
 }
 
 // Click on a hotbar slot
@@ -305,9 +305,10 @@ window.addEventListener("wheel", (e) => {
 });
 
 function onPick(blockId) {
+  if (currentMode !== "normal") return; // no block picking in BedWars/Bridge
   // If the picked block is in the hotbar, switch selection to it;
   // otherwise replace the current slot's block & icon.
-  if (HOTBAR_BLOCKS.includes(blockId)) {
+  if (HOTBAR_BLOCKS.slice(0, 9).includes(blockId)) {
     const newIdx = HOTBAR_BLOCKS.indexOf(blockId);
     selectSlot(newIdx);
   } else {
@@ -359,9 +360,10 @@ mp.onRedstate = (m) => applyRedstate(m);
 
 inventoryUI = new InventoryUI({
   paletteIds: HOTBAR_BLOCKS,
-  getHotbarBlocks: () => hotbarBlocks,
+  getHotbarBlocks: () => hotbarBlocks.slice(0, 9),
   getSelectedSlot: () => selectedSlot,
   onAssign: (slotIdx, blockId) => {
+    if (currentMode !== "normal" || slotIdx < 0 || slotIdx > 8) return;
     hotbarBlocks[slotIdx] = blockId;
     buildHotbar();
     inventoryUI.renderHotbarRow();
@@ -372,9 +374,11 @@ inventoryUI = new InventoryUI({
 
 function openInventory() {
   if (!started || inventoryOpen || chatting || !inventoryUI) return;
+  if (currentMode !== "normal") return; // no block menu in BedWars/Bridge
   inventoryOpen = true;
   player.keys.clear();
   document.exitPointerLock?.(); // lockchange handler skips pause while inventory is open
+  inventoryUI.setPaletteEnabled(currentMode === "normal"); // no block menu in BedWars/Bridge
   inventoryUI.open();
 }
 function closeInventory() {
@@ -498,7 +502,7 @@ function ensureGameModes() {
     sendEvent: (t, d) => mp?.sendEvent?.(t, d),
     onChat: (n, t) => addChatMessage(n, t, false),
     getHotbarBlocks: () => hotbarBlocks,
-    setHotbarSlot: (i, id) => { hotbarBlocks[i] = id; buildHotbar(); inventoryUI?.renderHotbarRow(); },
+    setHotbarSlot: (i, id) => { if (i < 0 || i > 8) return; hotbarBlocks[i] = id; buildHotbar(); inventoryUI?.renderHotbarRow(); },
     getSelectedSlot: () => selectedSlot,
     selectSlot: (i) => selectSlot(i),
     exitPointerLock: () => document.exitPointerLock?.(),

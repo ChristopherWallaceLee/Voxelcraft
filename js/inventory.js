@@ -51,6 +51,7 @@ export class InventoryUI {
       const img = this._iconImg(id);
       if (img) slot.appendChild(img);
       slot.addEventListener('click', () => {
+        if (this.paletteEnabled === false) return;
         this.cursorId = this.cursorId === id ? null : id;
         this._renderCursor();
         this._markPalette();
@@ -98,6 +99,18 @@ export class InventoryUI {
       });
       this.hotbarRowEl.appendChild(slot);
     });
+  }
+
+  setPaletteEnabled(enabled) {
+    this.paletteEnabled = enabled;
+    if (this.paletteEl) this.paletteEl.style.display = enabled ? '' : 'none';
+    const sep = this.root?.querySelector('.inv-sep');
+    if (sep) sep.style.display = enabled ? '' : 'none';
+    if (!enabled) {
+      this.cursorId = null;
+      this._renderCursor();
+      this._markPalette();
+    }
   }
 
   open() {
