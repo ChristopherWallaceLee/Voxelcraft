@@ -236,9 +236,17 @@ export class Interaction {
     // Directional blocks (piston, repeater, ...) face the way you look.
     let placedId = id;
     const def = BLOCK_DEFS[id];
-    if (def?.facing && typeof this.opts?.getFacingDir === 'function') {
-      const dirIdx = this.opts.getFacingDir();
-      if (Number.isInteger(dirIdx) && def.facing[dirIdx] != null) placedId = def.facing[dirIdx];
+    if (def?.facing) {
+      let dirIdx = null;
+      if (typeof this.opts?.getFacingDir6 === 'function') {
+        const d6 = this.opts.getFacingDir6();
+        if (Number.isInteger(d6) && def.facing[d6] != null) dirIdx = d6;
+      }
+      if (dirIdx == null && typeof this.opts?.getFacingDir === 'function') {
+        const d4 = this.opts.getFacingDir();
+        if (Number.isInteger(d4) && def.facing[d4] != null) dirIdx = d4;
+      }
+      if (dirIdx != null) placedId = def.facing[dirIdx];
     }
     const tx = this.current.x + this.current.nx;
     const ty = this.current.y + this.current.ny;

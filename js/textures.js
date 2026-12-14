@@ -159,6 +159,13 @@ const GRASS_PALETTE = ['#67b34a', '#5da63f', '#71bd51', '#579c39', '#6cb847', '#
 
 function drawGrassTop(px, rng) {
   fillNoise(px, rng, GRASS_PALETTE);
+  // Short blade speckles: darker roots + brighter tips, like MC grass.
+  for (let i = 0; i < 42; i++) {
+    const x = Math.floor(rng() * SRC_PX);
+    const y = Math.floor(rng() * (SRC_PX - 1));
+    px(x, y, pick(rng, ['#4d8f33', '#47852f']));
+    px(x, y + 1, pick(rng, ['#8fd45e', '#7fc75e']));
+  }
 }
 
 function drawGrassSide(px, rng) {
@@ -178,10 +185,27 @@ function drawGrassSide(px, rng) {
 
 function drawDirt(px, rng) {
   fillNoise(px, rng, DIRT_PALETTE);
+  // Pebbles: tiny dark/light 2px specks scattered through the dirt.
+  for (let i = 0; i < 10; i++) {
+    const x = Math.floor(rng() * (SRC_PX - 1));
+    const y = Math.floor(rng() * (SRC_PX - 1));
+    const dark = rng() < 0.5;
+    const base = dark ? '#5d3f28' : '#a87e57';
+    px(x, y, base);
+    px(x + 1, y, base);
+    px(x, y + 1, dark ? '#4e3421' : '#96683f');
+  }
 }
 
 function drawStone(px, rng) {
   fillNoise(px, rng, ['#7d7d7d', '#868686', '#757575', '#7f7f7f', '#6f6f6f', '#8f8f8f']);
+  // Soft cloudy patches (2-3px) so it stops looking like TV static.
+  for (let i = 0; i < 7; i++) {
+    const x = Math.floor(rng() * (SRC_PX - 2));
+    const y = Math.floor(rng() * (SRC_PX - 2));
+    const c = rng() < 0.5 ? '#888888' : '#747474';
+    rect(px, x, y, x + rng() % 2 + 1, y + 1, c);
+  }
   // A few short dark cracks: random walks a few pixels long.
   for (let c = 0; c < 4; c++) {
     let x = Math.floor(rng() * SRC_PX);
@@ -281,6 +305,11 @@ function drawLogSide(px, rng) {
       else px(xx, yy, colColor[xx]);
     }
   }
+  // A knot: dark 2x2 ring with a lighter centre.
+  const kx = 3 + Math.floor(rng() * 9);
+  const ky = 3 + Math.floor(rng() * 10);
+  rect(px, kx, ky, kx + 1, ky + 1, '#3a2a18');
+  px(kx, ky, '#6b4a2a');
 }
 
 function drawLogTop(px, rng) {
@@ -308,7 +337,8 @@ function drawLeaves(px, rng) {
     for (let x = 0; x < SRC_PX; x++) {
       const r = rng();
       if (r < 0.14) continue; // hole: leave transparent
-      if (r < 0.3) px(x, y, pick(rng, ['#1e4d12', '#265c18', '#1a4410']));
+      if (r < 0.24) px(x, y, pick(rng, ['#1e4d12', '#265c18', '#1a4410']));
+      else if (r < 0.34) px(x, y, pick(rng, ['#57b04a', '#63bd52'])); // sunlit flecks
       else px(x, y, pick(rng, ['#2d6a1e', '#357a24', '#2f7020', '#3c852e', '#326f22']));
     }
   }
@@ -316,11 +346,19 @@ function drawLeaves(px, rng) {
 
 function drawSand(px, rng) {
   fillNoise(px, rng, ['#dcd29a', '#d8ce92', '#e3daab', '#d2c68a', '#ddd3a0']);
+  for (let i = 0; i < 18; i++) {
+    px(Math.floor(rng() * SRC_PX), Math.floor(rng() * SRC_PX), pick(rng, ['#c9bd85', '#e9e1b5']));
+  }
 }
 
 function drawGlass(px, rng) {
-  // Mostly transparent pane: pale frame on the border (top/left lighter),
-  // plus two short parallel diagonal streaks.
+  // Visible pale pane: faint blue-white tint fill (alpha above the 0.5
+  // alphaTest cutoff so it still renders), pale frame, diagonal streaks.
+  for (let y = 0; y < SRC_PX; y++) {
+    for (let x = 0; x < SRC_PX; x++) {
+      px(x, y, rng() < 0.5 ? 'rgba(195, 230, 244, 0.62)' : 'rgba(210, 240, 250, 0.58)');
+    }
+  }
   for (let y = 0; y < SRC_PX; y++) {
     for (let x = 0; x < SRC_PX; x++) {
       const onBorder = x === 0 || y === 0 || x === SRC_PX - 1 || y === SRC_PX - 1;
@@ -482,23 +520,50 @@ const drawRedstoneTorchOff = torchPainter(false);
 
 function repeaterPainter(on) {
   return (px, rng) => {
-    fillNoise(px, rng, ['#7d7d7d', '#868686', '#757575', '#8f8f8f']);
-    const crystal = on ? '#ff2a1a' : '#8f2418';
-    rect(px, 3, 3, 5, 5, crystal); rect(px, 10, 3, 12, 5, crystal);
-    rect(px, 7, 7, 8, 8, on ? '#ff5340' : '#6d1a12');
-    rect(px, 3, 11, 12, 12, on ? pick(rng, REDS) : pick(rng, REDS_DIM));
+    // Stone slab with beveled edge, two torches at the back (input side),
+    // crystal in the middle, redstone dust line at the front (output side).
+    fillNoise(px, rng, ['#8f8f8f', '#868686', '#9a9a9a', '#7d7d7d']);
+    rect(px, 0, 0, 15, 0, '#b5b5b5');
+    rect(px, 0, 15, 15, 15, '#5f5f5f');
+    const head = on ? '#ff9a2a' : '#8f2418';
+    const headTop = on ? '#ffd76b' : '#6d1a12';
+    for (const cx of [4, 11]) {
+      rect(px, cx - 1, 4, cx + 1, 5, '#6b4a2a');        // torch stick
+      rect(px, cx - 1, 2, cx + 1, 3, head);              // torch head
+      px(cx, 2, headTop);
+    }
+    // Centre crystal (diamond)
+    rect(px, 7, 7, 8, 8, on ? '#ff2a1a' : '#8f2418');
+    px(7, 7, on ? '#ff9a8a' : '#a83a28');
+    rect(px, 6, 8, 6, 8, on ? '#ff2a1a' : '#8f2418');
+    rect(px, 9, 8, 9, 8, on ? '#ff2a1a' : '#8f2418');
+    // Dust line at the front
+    rect(px, 3, 12, 12, 13, on ? pick(rng, REDS) : pick(rng, REDS_DIM));
+    if (on) rect(px, 7, 12, 8, 13, '#ff5340');
   };
 }
 const drawRepeater = repeaterPainter(false);
 const drawRepeaterOn = repeaterPainter(true);
 
 function drawComparator(px, rng) {
-  fillNoise(px, rng, ['#7d7d7d', '#868686', '#757575', '#8f8f8f']);
-  for (const [cx, cy] of [[3, 5], [7, 3], [12, 5]]) {
-    rect(px, cx - 1, cy - 1, cx + 1, cy + 1, '#a8a8a8');
-    px(cx, cy, pick(rng, REDS));
+  // Stone slab, single torch at the back-centre, crystal, and the three
+  // torches along the front edge (Minecraft comparator top layout).
+  fillNoise(px, rng, ['#8f8f8f', '#868686', '#9a9a9a', '#7d7d7d']);
+  rect(px, 0, 0, 15, 0, '#b5b5b5');
+  rect(px, 0, 15, 15, 15, '#5f5f5f');
+  // Back-centre torch
+  rect(px, 7, 3, 8, 5, '#ff9a2a');
+  px(7, 3, '#ffd76b'); px(8, 3, '#ffb347');
+  rect(px, 7, 6, 8, 7, '#6b4a2a');
+  // Centre crystal
+  rect(px, 7, 8, 8, 9, '#ff2a1a');
+  px(7, 8, '#ff9a8a');
+  // Three front torches
+  for (const cx of [3, 7, 12]) {
+    rect(px, cx - 1, 12, cx + 1, 14, '#e5101d');
+    px(cx, 12, '#ff9a8a');
   }
-  rect(px, 3, 12, 12, 13, pick(rng, REDS_DIM));
+  rect(px, 3, 10, 12, 10, pick(rng, REDS_DIM));
 }
 function drawPistonSide(px, rng) {
   // Minecraft-style piston side: vertical wood boards framed by iron bands

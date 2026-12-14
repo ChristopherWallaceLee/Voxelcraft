@@ -363,6 +363,105 @@ body::after {
     text-shadow: 0 1px 2px rgba(0,0,0,0.7);
 }
 
+/* === Inventory (Minecraft-style) === */
+#inventory {
+    position: fixed;
+    inset: 0;
+    z-index: 90;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 0, 0.45);
+}
+
+.inv-panel {
+    background: #c6c6c6;
+    border: 3px solid;
+    border-color: #ffffff #555555 #555555 #ffffff;
+    padding: 14px 16px;
+    max-width: 94vw;
+}
+
+.inv-title {
+    font-family: 'Segoe UI', monospace;
+    font-size: 0.95rem;
+    color: #3f3f3f;
+    margin-bottom: 8px;
+}
+
+#inv-palette {
+    display: grid;
+    grid-template-columns: repeat(9, 44px);
+    gap: 3px;
+    justify-content: center;
+}
+
+.inv-sep {
+    height: 10px;
+}
+
+#inv-hotbar-row {
+    display: flex;
+    gap: 3px;
+    justify-content: center;
+    flex-wrap: wrap;
+}
+
+.inv-slot {
+    width: 40px;
+    height: 40px;
+    background: #8b8b8b;
+    border: 2px solid;
+    border-color: #373737 #ffffff #ffffff #373737;
+    box-sizing: border-box;
+    cursor: pointer;
+    position: relative;
+}
+
+.inv-slot img {
+    width: 100%;
+    height: 100%;
+    image-rendering: pixelated;
+    display: block;
+    pointer-events: none;
+}
+
+.inv-slot:hover {
+    background: #a8a8a8;
+}
+
+.inv-slot.selected {
+    box-shadow: inset 0 0 0 3px #ffffff;
+}
+
+.inv-slot.cursor-picked {
+    box-shadow: inset 0 0 0 3px #ffd75e;
+}
+
+.inv-help {
+    margin-top: 8px;
+    font-family: 'Segoe UI', monospace;
+    font-size: 0.75rem;
+    color: #4a4a4a;
+    text-align: center;
+}
+
+#inv-cursor {
+    position: fixed;
+    width: 40px;
+    height: 40px;
+    z-index: 120;
+    pointer-events: none;
+}
+
+#inv-cursor img {
+    width: 100%;
+    height: 100%;
+    image-rendering: pixelated;
+    display: block;
+    filter: drop-shadow(2px 2px 0 rgba(0,0,0,0.45));
+}
+
 /* === App canvas & title menu (full-screen overlays) === */
 #app {
     position: fixed;

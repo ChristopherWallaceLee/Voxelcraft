@@ -18,7 +18,7 @@
         <div id="chat"></div>
         <input id="chat-input" class="hidden" type="text" placeholder="Chat… (Enter to send, Esc to cancel)" maxlength="256" autocomplete="off">
         <div id="hotbar"></div>
-        <div id="hint">WASD move · Mouse look · LMB break · RMB use/place · T chat · F fly · 1–9 / wheel select</div>
+        <div id="hint">WASD move · Mouse look · LMB break · RMB use/place · T chat · F fly · E inventory · 1–9 / wheel select</div>
     </div>
     <div id="menu">
         <h1 class="game-title">VOXELCRAFT</h1>
@@ -38,6 +38,17 @@
         <button id="respawn-btn">Respawn</button>
         <button id="new-world-btn">New World</button>
     </div>
+    <div id="inventory" class="hidden">
+        <div class="inv-panel">
+            <div class="inv-title">Block Inventory</div>
+            <div id="inv-palette"></div>
+            <div class="inv-sep"></div>
+            <div id="inv-hotbar-row"></div>
+            <div class="inv-help">Click a block, then click a hotbar slot. E / Esc closes.</div>
+        </div>
+        <div id="inv-cursor" class="hidden"></div>
+    </div>
+
     <script type="module" src="./js/main.js"></script>
 </body>
 </html>

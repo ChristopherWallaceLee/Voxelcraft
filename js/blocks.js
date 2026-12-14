@@ -47,6 +47,13 @@ export const BLOCK = {
   TNT_PRIMED: 61,
   REDSTONE_BLOCK: 62,
   SLIME_BLOCK: 63,
+  // Vertical piston facing (Minecraft: aim up/down when placing)
+  PISTON_UP: 64,
+  PISTON_DOWN: 65,
+  STICKY_PISTON_UP: 66,
+  STICKY_PISTON_DOWN: 67,
+  PISTON_HEAD_UP: 68,
+  PISTON_HEAD_DOWN: 69,
 };
 
 // Per-block metadata. `tiles` names refer to TILE_NAMES in textures.js.
@@ -158,12 +165,21 @@ export const BLOCK_DEFS = {
 // replaceable = a placed block may overwrite this cell (wire, small parts).
 // ---------------------------------------------------------------------------
 
-export const DIRS = [[0, 0, -1], [1, 0, 0], [0, 0, 1], [-1, 0, 0]]; // N E S W
+export const DIRS = [[0, 0, -1], [1, 0, 0], [0, 0, 1], [-1, 0, 0], [0, 1, 0], [0, -1, 0]]; // N E S W Up Down
 
 export function dirFromYaw(yaw) {
   const dx = -Math.sin(yaw);
   const dz = -Math.cos(yaw);
   if (Math.abs(dx) > Math.abs(dz)) return dx > 0 ? 1 : 3;
+  return dz > 0 ? 2 : 0;
+}
+
+// Dominant-axis facing including up (4) / down (5) — for pistons, which in
+// Minecraft face wherever you are looking when you place them.
+export function dirFromLook(dx, dy, dz) {
+  const ax = Math.abs(dx), ay = Math.abs(dy), az = Math.abs(dz);
+  if (ay >= ax && ay >= az) return dy > 0 ? 4 : 5;
+  if (ax > az) return dx > 0 ? 1 : 3;
   return dz > 0 ? 2 : 0;
 }
 
@@ -195,9 +211,9 @@ directional([BLOCK.REPEATER_ON_N, BLOCK.REPEATER_ON_E, BLOCK.REPEATER_ON_S, BLOC
 directional([BLOCK.COMPARATOR_N, BLOCK.COMPARATOR_E, BLOCK.COMPARATOR_S, BLOCK.COMPARATOR_W], 'Redstone Comparator',
   { top: 'comparator', bottom: 'stone', side: 'stone' }, { solid: false, transparent: true, replaceable: true, usable: true });
 const pistonTiles = { top: 'piston_side', bottom: 'piston_side', side: 'piston_side', front: 'piston_front' };
-directional([BLOCK.PISTON_N, BLOCK.PISTON_E, BLOCK.PISTON_S, BLOCK.PISTON_W], 'Piston', pistonTiles);
-directional([BLOCK.STICKY_PISTON_N, BLOCK.STICKY_PISTON_E, BLOCK.STICKY_PISTON_S, BLOCK.STICKY_PISTON_W], 'Sticky Piston', pistonTiles);
-directional([BLOCK.PISTON_HEAD_N, BLOCK.PISTON_HEAD_E, BLOCK.PISTON_HEAD_S, BLOCK.PISTON_HEAD_W], 'Piston Head',
+directional([BLOCK.PISTON_N, BLOCK.PISTON_E, BLOCK.PISTON_S, BLOCK.PISTON_W, BLOCK.PISTON_UP, BLOCK.PISTON_DOWN], 'Piston', pistonTiles);
+directional([BLOCK.STICKY_PISTON_N, BLOCK.STICKY_PISTON_E, BLOCK.STICKY_PISTON_S, BLOCK.STICKY_PISTON_W, BLOCK.STICKY_PISTON_UP, BLOCK.STICKY_PISTON_DOWN], 'Sticky Piston', pistonTiles);
+directional([BLOCK.PISTON_HEAD_N, BLOCK.PISTON_HEAD_E, BLOCK.PISTON_HEAD_S, BLOCK.PISTON_HEAD_W, BLOCK.PISTON_HEAD_UP, BLOCK.PISTON_HEAD_DOWN], 'Piston Head',
   { top: 'piston_head', bottom: 'piston_head', side: 'piston_head', front: 'piston_head' });
 rsDef(BLOCK.LEVER_OFF, 'Lever', all('lever_off'), { solid: false, transparent: true, usable: true, replaceable: true });
 rsDef(BLOCK.LEVER_ON, 'Lever (on)', all('lever_on'), { solid: false, transparent: true, usable: true, replaceable: true });

@@ -27,6 +27,8 @@ export class Player {
     this._onKeyDown = (e) => {
       // Typing in the chat box must not move the player.
       if (typeof document !== 'undefined' && document.activeElement?.id === 'chat-input') return;
+      // Nor should keys pressed while the inventory screen is open.
+      if (typeof document !== 'undefined' && !document.getElementById('inventory')?.classList.contains('hidden')) return;
       this.keys.add(e.code);
       if (e.code === 'KeyF' && !e.repeat) this.fly = !this.fly;
     };

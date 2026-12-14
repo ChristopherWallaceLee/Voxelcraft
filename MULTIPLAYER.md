@@ -98,6 +98,7 @@ relay URL `https://voxelcraft-mp-relay.onrender.com/`. Costs ~720 of your
 | Action | Input |
 |---|---|
 | Chat | **T** or Enter opens chat (Enter sends, Esc cancels) |
+| Inventory | **E** toggles (click a palette block, then a hotbar slot to assign it) |
 | Use lever / button / comparator | Right-click it |
 | Place block (directional blocks face where you look) | Right-click a face |
 | Break block | Left-click |
@@ -109,7 +110,8 @@ Hotbar redstone kit (slots 11+): wire, lever, stone button, pressure plate,
 redstone torch, repeater, comparator, piston, sticky piston, lamp, block of
 redstone, observer, daylight sensor, TNT, slime block. Wire carries 0–15
 power (decays 1 per block); lamps light when powered; pistons push lines of
-blocks when lever-powered from any side. Expect the relay restart to reset
+blocks when lever-powered from any side, and face up/down too when you aim
+up/down while placing. Expect the relay restart to reset
 redstone *state* (levels recompute from blocks, which persist as edits).
 
 ## Troubleshooting

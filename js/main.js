@@ -11,13 +11,14 @@
 //   interaction.js: Interaction
 
 import * as THREE from "three";
-import { BLOCK, BLOCK_DEFS, HOTBAR_BLOCKS, getBlockDef, dirFromYaw } from "./blocks.js";
+import { BLOCK, BLOCK_DEFS, HOTBAR_BLOCKS, getBlockDef, dirFromYaw, dirFromLook } from "./blocks.js";
 import { getTileDataURL } from "./textures.js";
 import { VoxelWorld, WORLD_X, WORLD_Y, WORLD_Z, WATER_LEVEL } from "./world.js";
 import { Player } from "./player.js";
 import { Interaction } from "./interaction.js";
 import { Multiplayer, DEFAULT_WS_URL } from "./multiplayer.js";
 import { RedstoneEngine } from "./redstone.js";
+import { InventoryUI } from "./inventory.js";
 
 // ------------------------------------------------------------
 // UI helpers
@@ -40,6 +41,8 @@ let lastName = null;
 let redstone = null;
 let daySignal = 0;
 let chatting = false;
+let inventoryUI = null;
+let inventoryOpen = false;
 let clock = new THREE.Clock();
 let fpsCounter = { frames: 0, time: 0 };
 
@@ -244,6 +247,7 @@ function selectSlot(idx) {
   // wrap around HOTBAR_BLOCKS length (10 slots)
   selectedSlot = (idx % HOTBAR_BLOCKS.length + HOTBAR_BLOCKS.length) % HOTBAR_BLOCKS.length;
   buildHotbar();
+  inventoryUI?.renderHotbarRow();
   const def = getBlockDef(hotbarBlocks[selectedSlot]);
   flashSelectedLabel(def.name);
 }
@@ -298,6 +302,7 @@ const interaction = new Interaction(world, camera, scene, {
   onPick,
   getSelectedBlock: () => hotbarBlocks[selectedSlot],
   getFacingDir: () => dirFromYaw(player.yaw),
+  getFacingDir6: () => { const d = player.getDirection(); return dirFromLook(d.x, d.y, d.z); },
   onUseBlock: (x, y, z, id) => useBlock(x, y, z, id),
 });
 
@@ -315,6 +320,33 @@ mp.onDisconnect = () => {
 };
 mp.onChat = (name, text) => addChatMessage(name, text, false);
 mp.onRedstate = (m) => { if (redstone && m.kind === 'compMode') redstone.setComparatorMode(m.x, m.y, m.z, m.mode); };
+
+inventoryUI = new InventoryUI({
+  paletteIds: HOTBAR_BLOCKS,
+  getHotbarBlocks: () => hotbarBlocks,
+  getSelectedSlot: () => selectedSlot,
+  onAssign: (slotIdx, blockId) => {
+    hotbarBlocks[slotIdx] = blockId;
+    buildHotbar();
+    inventoryUI.renderHotbarRow();
+    flashSelectedLabel(getBlockDef(blockId).name);
+  },
+  onSelectSlot: (i) => selectSlot(i),
+});
+
+function openInventory() {
+  if (!started || inventoryOpen || chatting || !inventoryUI) return;
+  inventoryOpen = true;
+  player.keys.clear();
+  document.exitPointerLock?.(); // lockchange handler skips pause while inventory is open
+  inventoryUI.open();
+}
+function closeInventory() {
+  if (!inventoryOpen) return;
+  inventoryOpen = false;
+  inventoryUI?.close();
+  relockPointer();
+}
 
 // ------------------------------------------------------------
 // 6c. Redstone engine + chat UI
@@ -387,19 +419,28 @@ function closeChat(sendMsg) {
   relockPointer();
 }
 window.addEventListener("keydown", (e) => {
+  if (inventoryOpen) {
+    if (e.code === "KeyE" || e.code === "Escape") { e.preventDefault(); closeInventory(); }
+    return;
+  }
   if (chatting) {
     if (e.code === "Enter" || e.code === "NumpadEnter") { e.preventDefault(); closeChat(true); }
     else if (e.code === "Escape") { e.preventDefault(); closeChat(false); }
     return;
   }
   if (!started || document.activeElement?.tagName === "INPUT") return;
+  if (e.code === "KeyE") {
+    e.preventDefault();
+    openInventory();
+    return;
+  }
   if (e.code === "KeyT" || e.code === "Enter" || e.code === "NumpadEnter") {
     e.preventDefault();
     openChat();
   }
 });
 renderer.domElement.addEventListener("click", () => {
-  if (started && !chatting && !document.pointerLockElement) relockPointer();
+  if (started && !chatting && !inventoryOpen && !document.pointerLockElement) relockPointer();
 });
 
 // Connect to the relay, adopt its seed + catch-up edits, spawn in. Resolves
@@ -479,7 +520,7 @@ $("#new-world-btn").addEventListener("click", () => {
 
 // Pointer‑lock exit → show pause menu
 document.addEventListener("pointerlockchange", () => {
-  if (chatting) return; // chat deliberately exits lock — don't show pause
+  if (chatting || inventoryOpen) return; // chat/inventory deliberately exit lock — don't show pause
   if (document.pointerLockElement !== renderer.domElement && started) {
     started = false;
     $("#pause-menu").classList.remove("hidden");

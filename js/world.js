@@ -488,7 +488,7 @@ export class VoxelWorld {
               }
               // Rotate top/bottom UVs for directional blocks (repeater and
               // comparator arrows, observer top) so they point along facing.
-              if (def.facingIndex != null && face.dir[1] !== 0) {
+              if (def.facingIndex != null && def.facingIndex < 4 && face.dir[1] !== 0) {
                 const fi = def.facingIndex & 3;
                 let ru = tuckedU, rv = tuckedV;
                 if (fi === 1) { ru = 1 - tuckedV; rv = tuckedU; }
