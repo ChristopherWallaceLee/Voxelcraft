@@ -6,7 +6,7 @@ export const PLAYER_HEIGHT = 1.8;
 export const EYE_HEIGHT = 1.62;
 
 const PITCH_MAX = 1.55;
-const GRAVITY = 28;
+const GRAVITY = 25.2; // 10% less than before (28)
 const MAX_FALL = -50;
 const JUMP = 9;
 const ACCEL = 8;
@@ -22,6 +22,9 @@ export class Player {
     this.yaw = Math.PI;
     this.pitch = -0.1;
     this.fly = false;
+    this.sprintOn = false; // toggled with F
+    this.sprinting = false; // effective sprint this step (forward + toggle)
+    this.crouching = false; // Shift held
     this.onGround = false;
     this.keys = new Set();
 
@@ -33,7 +36,7 @@ export class Player {
       // Nor should keys pressed while the inventory screen is open.
       if (typeof document !== 'undefined' && !document.getElementById('inventory')?.classList.contains('hidden')) return;
       this.keys.add(e.code);
-      if (e.code === 'KeyF' && !e.repeat) this.fly = !this.fly;
+      if (e.code === 'KeyF' && !e.repeat) this.sprintOn = !this.sprintOn; // F toggles sprint
     };
     this._onKeyUp = (e) => this.keys.delete(e.code);
     this._onMouseMove = (e) => {
@@ -56,6 +59,7 @@ export class Player {
     const iz = Math.max(0, Math.min(WORLD_Z - 1, Math.floor(cz)));
     this.pos.set(ix + 0.5, this.world.heightAt(ix, iz) + 1.01, iz + 0.5);
     this.vel.set(0, 0, 0);
+    this.kbX = 0; this.kbZ = 0;
   }
 
   // Minecraft-style knockback: horizontal impulse (blocks/sec) that decays
@@ -65,6 +69,22 @@ export class Player {
     this.kbX = (dx / len) * power;
     this.kbZ = (dz / len) * power;
     if (vy) this.vel.y = Math.max(this.vel.y, vy);
+  }
+
+  // Is there solid ground under the player's footprint at (x, z)?
+  // Used for crouch ledge-grabbing: while sneaking on the ground you stop
+  // at edges instead of walking off into the void.
+  _hasSupportAt(x, z) {
+    const by = Math.floor(this.pos.y - 0.001);
+    const h = PLAYER_HALF - 0.01;
+    const pts = [
+      [x, z], [x - h, z - h], [x + h, z - h], [x - h, z + h], [x + h, z + h],
+      [x - h, z], [x + h, z], [x, z - h], [x, z + h],
+    ];
+    for (const [px, pz] of pts) {
+      try { if (this.world.isSolid(Math.floor(px), by, Math.floor(pz))) return true; } catch {}
+    }
+    return false;
   }
 
   update(dt) {
@@ -91,11 +111,16 @@ export class Player {
 
     const shift = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
     const space = this.keys.has('Space');
+    const grounded = this.onGround;
+    this.crouching = shift && !this.fly;
+    // Sprint only while actually moving forward (MC rule); F toggles it.
+    this.sprinting = !!(this.sprintOn && this.keys.has('KeyW') && !shift && !this.fly);
 
     let speed;
     if (this.fly && shift) speed = 22;
     else if (this.fly) speed = 14;
-    else if (this.onGround && shift) speed = 8.5;
+    else if (this.crouching) speed = 1.6; // sneak/crouch crawl
+    else if (this.sprinting) speed = 7.6;
     else speed = 5.2;
 
     if (this.onGround || this.fly) {
@@ -129,7 +154,18 @@ export class Player {
     const axes = ['x', 'z', 'y'];
     for (const a of axes) {
       if (this.vel[a] === 0) continue;
+      const prevPos = this.pos[a];
       this.pos[a] += this.vel[a] * dt;
+
+      // Crouch ledge-grab (MC sneak): grounded + Shift means horizontal
+      // movement that would leave no ground under the footprint is cancelled,
+      // so you can hug an edge/bridge without falling into the void.
+      if (a !== 'y' && this.crouching && grounded && !this.fly &&
+          !this._hasSupportAt(this.pos.x, this.pos.z)) {
+        this.pos[a] = prevPos;
+        this.vel[a] = 0;
+        continue;
+      }
 
       const x0 = Math.floor(this.pos.x - PLAYER_HALF);
       const x1 = Math.floor(this.pos.x + PLAYER_HALF);
@@ -173,13 +209,15 @@ export class Player {
     // only stop the fall far below so the position stays finite.
     this.pos.y = Math.max(-20, this.pos.y);
 
-    this.camera.position.set(this.pos.x, this.pos.y + EYE_HEIGHT, this.pos.z);
+    const eyeH = (this.crouching && !this.fly) ? 1.27 : EYE_HEIGHT; // crouch lowers the camera
+    this.camera.position.set(this.pos.x, this.pos.y + eyeH, this.pos.z);
     this.camera.rotation.set(this.pitch, this.yaw, 0);
   }
 
   getEyePosition(out) {
     const o = out || new THREE.Vector3();
-    return o.set(this.pos.x, this.pos.y + EYE_HEIGHT, this.pos.z);
+    const eyeH = (this.crouching && !this.fly) ? 1.27 : EYE_HEIGHT;
+    return o.set(this.pos.x, this.pos.y + eyeH, this.pos.z);
   }
 
   getDirection(out) {

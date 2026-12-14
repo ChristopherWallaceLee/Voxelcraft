@@ -177,8 +177,8 @@ export class GameModes {
     return t ? { x: t.ix - 5, y: 43, z: t.iz - 5 } : null;
   }
   _portalZone(defTeam) {
-    if (defTeam === 1) { const s = this.eastShift || 0; return { minX: 137 - s, maxX: 140 - s, minY: 38, maxY: 44, minZ: 79, maxZ: 81, center: new THREE.Vector3(138.5 - s, 42, 80.5) }; }
-    return { minX: 20, maxX: 23, minY: 38, maxY: 44, minZ: 79, maxZ: 81, center: new THREE.Vector3(21, 42, 80.5) };
+    if (defTeam === 1) { const s = this.eastShift || 0; return { minX: 125 - s, maxX: 128 - s, minY: 38, maxY: 44, minZ: 79, maxZ: 81, center: new THREE.Vector3(126.5 - s, 42, 80.5) }; }
+    return { minX: 32, maxX: 35, minY: 38, maxY: 44, minZ: 79, maxZ: 81, center: new THREE.Vector3(33, 42, 80.5) };
   }
   _botGroundY(x, z) {
     const w = this.world;
@@ -262,7 +262,7 @@ export class GameModes {
   _buildBridge() {
     this._clearWorld();
     const shift = this.eastShift || 0;
-    const islands = [[20, 44], [116 - shift, 140 - shift]];
+    const islands = [[32, 44], [116 - shift, 128 - shift]]; // shortened islands (13 long)
     for (const [x0, x1] of islands) {
       for (let x = x0; x <= x1; x++) for (let z = 73; z <= 87; z++) {
         this._set(x, 42, z, BLOCK.GRASS);
@@ -281,10 +281,10 @@ export class GameModes {
         this._set(x, 40, z, BLOCK.PORTAL);
       }
     };
-    digPit(20);
-    digPit(138 - shift);
-    this._portalFrame(21);
-    this._portalFrame(139 - shift);
+    digPit(32);
+    digPit(126 - shift);
+    this._portalFrame(33);
+    this._portalFrame(127 - shift);
     // Prebuilt bridge halves on a stone causeway extending 6 blocks below
     // deck level: west half red wool, east half purple wool. The east side
     // slides west until the two halves touch (see _shiftEastIsland).
@@ -603,7 +603,7 @@ export class GameModes {
         bot.pos.z += (dz / distXZ) * 4.2 * dt;
         bot.yaw = Math.atan2(dx, dz);
       }
-      bot.vel.y -= 28 * dt;
+      bot.vel.y -= 25.2 * dt; // matches player gravity (-10%)
       bot.pos.y += bot.vel.y * dt;
       const gy = this._botGroundY(Math.floor(bot.pos.x), Math.floor(bot.pos.z));
       if (gy >= 0) {
@@ -634,7 +634,17 @@ export class GameModes {
     const pp = this._playerPosVec();
     const eye = pp.clone(); eye.y += 1;
     const fwd = this._forward();
-    const dmg = this.attackDamage || 4;
+    const baseDmg = this.attackDamage || 4;
+    // Critical hit: attacker is airborne and falling (MC rule) -> x1.5 damage.
+    const p = this.player;
+    const crit = !!(p && !p.onGround && !p.fly && p.vel && p.vel.y < 0);
+    const dmg = crit ? baseDmg * 1.5 : baseDmg;
+    // Sprint state from the F-toggle (player.sprinting = actually moving
+    // forward while sprint toggled on). Crits don't get the sprint bonus.
+    let sprinting = !!(p && p.sprinting && !crit);
+    if (!sprinting && p && typeof p.sprinting !== 'boolean' && p.vel && p.onGround) {
+      sprinting = Math.hypot(p.vel.x || 0, p.vel.z || 0) > 6.2;
+    }
     let best = null, bestDist = Infinity;
     const consider = (cand) => {
       const centre = cand.pos.clone(); centre.y += 1;
@@ -663,17 +673,19 @@ export class GameModes {
       try {
         const dx = bot.pos.x - pp.x, dz = bot.pos.z - pp.z;
         const len = Math.hypot(dx, dz) || 1;
-        bot.vel.x = (dx / len) * 7.5; bot.vel.z = (dz / len) * 7.5; bot.vel.y = 4.0;
+        const bp = sprinting ? 13 : 9; // ~2 blocks walking, ~3 sprinting
+        bot.vel.x = (dx / len) * bp; bot.vel.z = (dz / len) * bp; bot.vel.y = 4.0;
       } catch {}
       if (bot.hp <= 0) this._killBot(bot, 'combat');
+      // Sprint bonus is first-hit only: landing a sprint hit consumes sprint.
+      if (sprinting && this.player) { this.player.sprintOn = false; this.player.sprinting = false; }
       return true;
     }
-    const pv = this.player && this.player.vel;
-    const sprinting = !!(pv && this.player.onGround && Math.hypot(pv.x || 0, pv.z || 0) > 6.2);
     this._send('hit', {
-      targetId: best.id, dmg, fromTeam: this.localTeam, sprint: sprinting,
+      targetId: best.id, dmg, fromTeam: this.localTeam, sprint: sprinting, crit,
       fx: pp.x, fy: pp.y, fz: pp.z,
     });
+    if (sprinting && this.player) { this.player.sprintOn = false; this.player.sprinting = false; }
     return true;
   }
   _remoteCandidates() {
@@ -729,10 +741,11 @@ export class GameModes {
       let dz = pp.z - (fromPos && Number.isFinite(fromPos.z) ? fromPos.z : pp.z);
       const len = Math.hypot(dx, dz);
       if (len > 0.001) { dx /= len; dz /= len; } else { dx = 0; dz = 0; }
-      // Minecraft-style knockback: 7.5 blocks/s horizontal (9.5 on a sprint
-      // hit), vertical pop 4.0 — applied as decaying KB velocity so ground
-      // movement doesn't overwrite it next tick.
-      const power = fromPos && fromPos.sprint ? 9.5 : 7.5;
+      // Knockback tuned to distance: ~2 blocks back on a walking hit,
+      // ~3 blocks on a sprint hit (crits: x1.5 damage already in `amount`,
+      // walking-distance knockback). Decaying KB velocity so ground movement
+      // doesn't overwrite it next tick.
+      const power = fromPos && fromPos.sprint && !fromPos.crit ? 13 : 9;
       if (this.player && typeof this.player.applyKnockback === 'function') {
         this.player.applyKnockback(dx, dz, power, 4.0);
       } else {
@@ -950,6 +963,7 @@ export class GameModes {
         if (myId !== undefined && myId !== null && String(data.targetId) === String(myId)) {
           const fp = new THREE.Vector3(data.fx || 0, data.fy || 0, data.fz || 0);
           fp.sprint = !!data.sprint;
+          fp.crit = !!data.crit;
           this.applyHit(data.dmg !== undefined ? data.dmg : 3, fp);
         }
         break;
