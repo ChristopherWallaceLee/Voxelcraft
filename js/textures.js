@@ -1,0 +1,786 @@
+// Procedural texture atlas.
+//
+// Every tile is drawn as 16x16 pixel art with a seeded RNG (mulberry32, one
+// seed per tile name) so the output is deterministic across runs, then scaled
+// up to TILE_PX x TILE_PX with nearest-neighbour smoothing off, giving the
+// crisp Minecraft look without shipping any image assets.
+
+import * as THREE from 'three';
+
+// Tile names in atlas order: tiles are laid out left-to-right,
+// top-to-bottom in exactly this order.
+export const TILE_NAMES = [
+  'grass_top',
+  'grass_side',
+  'dirt',
+  'stone',
+  'cobblestone',
+  'planks',
+  'log_side',
+  'log_top',
+  'leaves',
+  'sand',
+  'glass',
+  'brick',
+  'water',
+  'snow',
+  'bedrock',
+  'stone_brick',
+  'gravel',
+  // Redstone kit
+  'redstone_wire',
+  'redstone_torch',
+  'redstone_torch_off',
+  'repeater',
+  'repeater_on',
+  'comparator',
+  'piston_side',
+  'piston_front',
+  'piston_head',
+  'lever_off',
+  'lever_on',
+  'button_stone',
+  'button_wood',
+  'plate_stone',
+  'plate_wood',
+  'lamp_off',
+  'lamp_on',
+  'observer_front',
+  'observer_side',
+  'daylight_top',
+  'daylight_side',
+  'tnt_side',
+  'tnt_top',
+  'redstone_block',
+  'slime',
+  'torch_head',
+  'torch_head_off',
+];
+
+export const ATLAS_COLS = 8;
+export const ATLAS_ROWS = 6;
+export const TILE_PX = 64;
+
+const SRC_PX = 16; // pixel-art resolution each tile is authored at
+
+/**
+ * UV rectangle for a tile, in TEXTURE SPACE for a THREE.CanvasTexture with
+ * the default flipY = true.
+ *
+ * How the mapping works (world meshing code can rely on this):
+ *   - Tiles are drawn onto the atlas canvas left-to-right,
+ *     top-to-bottom in TILE_NAMES order. For tile index i:
+ *       col = i % ATLAS_COLS,          row = floor(i / ATLAS_COLS)
+ *     where row 0 is the TOP row of the canvas as drawn.
+ *   - Horizontally there is no flip, so:
+ *       u0 = col / ATLAS_COLS,
+ *       u1 = (col + 1) / ATLAS_COLS
+ *   - CanvasTexture's flipY flips the canvas image vertically on upload,
+ *     so the top row of the canvas (row 0) ends up near v = 1 (v=1 is the
+ *     top of the texture in three.js UV space), and the bottom canvas row
+ *     ends up near v = 0. Hence for a tile in canvas row `row`:
+ *       v1 = 1 - row / ATLAS_ROWS            (top edge of the tile)
+ *       v0 = 1 - (row + 1) / ATLAS_ROWS      (bottom edge of the tile)
+ *     i.e. v0 is the tile's bottom edge and v1 is its top edge, exactly as
+ *     three.js UV conventions expect (v=0 bottom, v=1 top). For example
+ *     'grass_top' (index 0, row 0) occupies roughly u:[0, 1/6], v:[2/3, 1].
+ *   - A half-texel inset is applied on every side (0.5 canvas pixels' worth
+ *     of UV) so neighbouring tiles never bleed into each other:
+ *       epsU = 0.5 / (ATLAS_COLS * TILE_PX),
+ *       epsV = 0.5 / (ATLAS_ROWS * TILE_PX)
+ *     u0 += epsU, u1 -= epsU, v0 += epsV, v1 -= epsV.
+ *
+ * @param {string} name tile name from TILE_NAMES
+ * @returns {{u0:number, v0:number, u1:number, v1:number}}
+ */
+export function getTileUV(name) {
+  const index = TILE_NAMES.indexOf(name);
+  if (index === -1) {
+    throw new Error(`getTileUV: unknown tile "${name}"`);
+  }
+  const col = index % ATLAS_COLS;
+  const row = Math.floor(index / ATLAS_COLS);
+  const epsU = 0.5 / (ATLAS_COLS * TILE_PX);
+  const epsV = 0.5 / (ATLAS_ROWS * TILE_PX);
+  return {
+    u0: col / ATLAS_COLS + epsU,
+    v0: 1 - (row + 1) / ATLAS_ROWS + epsV,
+    u1: (col + 1) / ATLAS_COLS - epsU,
+    v1: 1 - row / ATLAS_ROWS - epsV,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Seeded RNG (mulberry32) + per-tile seeding
+// ---------------------------------------------------------------------------
+
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// Stable FNV-1a hash of the tile name, so each tile always gets the same
+// seed regardless of draw order.
+function seedForTile(name) {
+  let h = 2166136261;
+  for (let i = 0; i < name.length; i++) {
+    h ^= name.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function pick(rng, arr) {
+  return arr[Math.floor(rng() * arr.length)];
+}
+
+// ---------------------------------------------------------------------------
+// Tile painters. Each receives `px(x, y, color)` for the 16x16 tile canvas
+// and the tile's seeded rng. Tiles start fully transparent; painters only
+// paint the pixels they want opaque (leaves/glass exploit this for holes).
+// ---------------------------------------------------------------------------
+
+function fillNoise(px, rng, palette) {
+  for (let y = 0; y < SRC_PX; y++) {
+    for (let x = 0; x < SRC_PX; x++) {
+      px(x, y, pick(rng, palette));
+    }
+  }
+}
+
+const DIRT_PALETTE = ['#8a5f3c', '#795232', '#96683f', '#6e4a2f', '#825a38', '#a0714a'];
+const GRASS_PALETTE = ['#67b34a', '#5da63f', '#71bd51', '#579c39', '#6cb847', '#7fc75e'];
+
+function drawGrassTop(px, rng) {
+  fillNoise(px, rng, GRASS_PALETTE);
+}
+
+function drawGrassSide(px, rng) {
+  fillNoise(px, rng, DIRT_PALETTE);
+  // Green fringe hanging down from the top edge, 2-4px deep per column.
+  for (let x = 0; x < SRC_PX; x++) {
+    const depth = 2 + Math.floor(rng() * 3); // 2..4
+    for (let y = 0; y < depth; y++) {
+      if (y === depth - 1) {
+        px(x, y, pick(rng, ['#4d8f33', '#579c39', '#47852f']));
+      } else {
+        px(x, y, pick(rng, GRASS_PALETTE));
+      }
+    }
+  }
+}
+
+function drawDirt(px, rng) {
+  fillNoise(px, rng, DIRT_PALETTE);
+}
+
+function drawStone(px, rng) {
+  fillNoise(px, rng, ['#7d7d7d', '#868686', '#757575', '#7f7f7f', '#6f6f6f', '#8f8f8f']);
+  // A few short dark cracks: random walks a few pixels long.
+  for (let c = 0; c < 4; c++) {
+    let x = Math.floor(rng() * SRC_PX);
+    let y = Math.floor(rng() * SRC_PX);
+    const steps = 4 + Math.floor(rng() * 5);
+    for (let s = 0; s < steps; s++) {
+      px(x, y, pick(rng, ['#555555', '#5c5c5c', '#4d4d4d']));
+      const d = Math.floor(rng() * 4);
+      if (d === 0) x = Math.min(SRC_PX - 1, x + 1);
+      else if (d === 1) x = Math.max(0, x - 1);
+      else if (d === 2) y = Math.min(SRC_PX - 1, y + 1);
+      else y = Math.max(0, y - 1);
+    }
+  }
+}
+
+function drawCobblestone(px, rng) {
+  // Rounded cells: a 4x4 grid of 4px cells, dark mortar on each cell's
+  // top/left edge, a highlight in the top-left interior and shade at the
+  // bottom/right interior so each cell reads as a rounded stone.
+  const shades = [
+    { light: '#9a9a9a', mid: '#828282', dark: '#6d6d6d' },
+    { light: '#8f8f8f', mid: '#787878', dark: '#636363' },
+    { light: '#a3a3a3', mid: '#8a8a8a', dark: '#717171' },
+    { light: '#949494', mid: '#7c7c7c', dark: '#666666' },
+  ];
+  const cells = [];
+  for (let cy = 0; cy < 4; cy++) {
+    cells[cy] = [];
+    for (let cx = 0; cx < 4; cx++) cells[cy][cx] = pick(rng, shades);
+  }
+  for (let y = 0; y < SRC_PX; y++) {
+    for (let x = 0; x < SRC_PX; x++) {
+      const lx = x % 4;
+      const ly = y % 4;
+      const cell = cells[Math.floor(y / 4)][Math.floor(x / 4)];
+      if (lx === 0 || ly === 0) {
+        px(x, y, pick(rng, ['#4f4f4f', '#5a5a5a', '#484848']));
+      } else if (lx === 1 && ly === 1) {
+        px(x, y, cell.light);
+      } else if (lx === 3 || ly === 3) {
+        px(x, y, rng() < 0.3 ? cell.mid : cell.dark);
+      } else {
+        px(x, y, rng() < 0.75 ? cell.mid : cell.light);
+      }
+    }
+  }
+}
+
+function drawPlanks(px, rng) {
+  // Horizontal boards, 4px tall, with a dark seam, one offset vertical
+  // joint per board, and nail heads near the joint and board ends.
+  const boardPalettes = [
+    ['#b08a4f', '#a87f47', '#bb9257'],
+    ['#ac844b', '#a37b42', '#b78c52'],
+    ['#b58f55', '#ab8349', '#c0955c'],
+    ['#a9824a', '#9f7942', '#b0884e'],
+  ];
+  const joints = boardPalettes.map(() => 2 + Math.floor(rng() * 12));
+  for (let y = 0; y < SRC_PX; y++) {
+    const board = Math.floor(y / 4);
+    const ly = y % 4;
+    for (let x = 0; x < SRC_PX; x++) {
+      if (ly === 3 || x === joints[board]) {
+        px(x, y, pick(rng, ['#76572f', '#6e512b', '#7d5d35']));
+      } else {
+        px(x, y, pick(rng, boardPalettes[board]));
+      }
+    }
+  }
+  // Nails: dark dots flanking each joint and near both board ends.
+  for (let board = 0; board < 4; board++) {
+    const top = board * 4;
+    const nailXs = [1, joints[board], 14];
+    for (const nx of nailXs) {
+      px(nx, top + 1, '#4c3a20');
+    }
+  }
+}
+
+function drawLogSide(px, rng) {
+  // Vertical bark stripes: runs of 1-3 columns sharing a bark shade, with
+  // occasional dark cracks and light flecks running down the column.
+  const bark = ['#6b5334', '#5d472c', '#75603c', '#655033', '#59452c'];
+  const colColor = [];
+  let x = 0;
+  while (x < SRC_PX) {
+    const run = 1 + Math.floor(rng() * 3);
+    const color = pick(rng, bark);
+    for (let i = 0; i < run && x < SRC_PX; i++, x++) colColor[x] = color;
+  }
+  for (let yy = 0; yy < SRC_PX; yy++) {
+    for (let xx = 0; xx < SRC_PX; xx++) {
+      const r = rng();
+      if (r < 0.08) px(xx, yy, '#42331f');
+      else if (r < 0.14) px(xx, yy, '#857050');
+      else px(xx, yy, colColor[xx]);
+    }
+  }
+}
+
+function drawLogTop(px, rng) {
+  // Square growth rings around the centre, bark-dark outer border.
+  for (let y = 0; y < SRC_PX; y++) {
+    for (let x = 0; x < SRC_PX; x++) {
+      if (x === 0 || y === 0 || x === SRC_PX - 1 || y === SRC_PX - 1) {
+        px(x, y, pick(rng, ['#5d472c', '#655033', '#52402a']));
+        continue;
+      }
+      const d = Math.max(Math.abs(x - 7.5), Math.abs(y - 7.5));
+      const ring = Math.floor(d);
+      if (ring % 2 === 0) {
+        px(x, y, pick(rng, ['#b59a67', '#ac9260', '#bda26f']));
+      } else {
+        px(x, y, pick(rng, ['#8a7148', '#826b44', '#937a50']));
+      }
+    }
+  }
+}
+
+function drawLeaves(px, rng) {
+  // Dark greens with transparent holes (~14% of pixels left unpainted).
+  for (let y = 0; y < SRC_PX; y++) {
+    for (let x = 0; x < SRC_PX; x++) {
+      const r = rng();
+      if (r < 0.14) continue; // hole: leave transparent
+      if (r < 0.3) px(x, y, pick(rng, ['#1e4d12', '#265c18', '#1a4410']));
+      else px(x, y, pick(rng, ['#2d6a1e', '#357a24', '#2f7020', '#3c852e', '#326f22']));
+    }
+  }
+}
+
+function drawSand(px, rng) {
+  fillNoise(px, rng, ['#dcd29a', '#d8ce92', '#e3daab', '#d2c68a', '#ddd3a0']);
+}
+
+function drawGlass(px, rng) {
+  // Mostly transparent pane: pale frame on the border (top/left lighter),
+  // plus two short parallel diagonal streaks.
+  for (let y = 0; y < SRC_PX; y++) {
+    for (let x = 0; x < SRC_PX; x++) {
+      const onBorder = x === 0 || y === 0 || x === SRC_PX - 1 || y === SRC_PX - 1;
+      if (!onBorder) continue;
+      if (y === 0 || x === 0) {
+        px(x, y, 'rgba(235, 248, 250, 0.95)');
+      } else {
+        px(x, y, rng() < 0.5 ? 'rgba(190, 220, 228, 0.9)' : 'rgba(205, 232, 238, 0.92)');
+      }
+    }
+  }
+  const streaks = [
+    [[3, 11], [4, 10], [5, 9], [6, 8], [7, 7]],
+    [[7, 13], [8, 12], [9, 11], [10, 10]],
+  ];
+  for (const line of streaks) {
+    for (const [sx, sy] of line) {
+      px(sx, sy, 'rgba(255, 255, 255, 0.85)');
+    }
+  }
+}
+
+function drawBrick(px, rng) {
+  // Red bricks 8x4 with offset alternate rows, light mortar between.
+  const mortar = ['#b8b0a4', '#bcb3a8', '#b0a697'];
+  const reds = ['#9c4a38', '#8f4232', '#a55340', '#964636'];
+  // Per-brick base colour (band, brick id) so bricks differ from each other.
+  const brickBase = new Map();
+  const baseFor = (band, id) => {
+    const key = `${band}:${id}`;
+    if (!brickBase.has(key)) brickBase.set(key, pick(rng, reds));
+    return brickBase.get(key);
+  };
+  for (let y = 0; y < SRC_PX; y++) {
+    const band = Math.floor(y / 4);
+    const ly = y % 4;
+    const offset = band % 2 === 1 ? 4 : 0;
+    for (let x = 0; x < SRC_PX; x++) {
+      const lx = (x + offset) % 8;
+      if (ly === 3 || lx === 7) {
+        px(x, y, pick(rng, mortar));
+      } else {
+        const base = baseFor(band, Math.floor((x + offset) / 8));
+        px(x, y, rng() < 0.8 ? base : pick(rng, reds));
+      }
+    }
+  }
+}
+
+function drawWater(px, rng) {
+  fillNoise(px, rng, ['#2f5fd0', '#3568dd', '#2a55c0', '#3a72e8', '#315fbb']);
+  // Lighter horizontal streaks.
+  for (let i = 0; i < 7; i++) {
+    const y = Math.floor(rng() * SRC_PX);
+    const x0 = Math.floor(rng() * 12);
+    const len = 2 + Math.floor(rng() * 4);
+    for (let k = 0; k < len && x0 + k < SRC_PX; k++) {
+      px(x0 + k, y, pick(rng, ['#6fa8ff', '#5f9bf5', '#7db4ff']));
+    }
+  }
+}
+
+function drawSnow(px, rng) {
+  fillNoise(px, rng, ['#f2fbfb', '#eef5f5', '#f7fefe', '#e9f1f1', '#f4fafa']);
+}
+
+function drawBedrock(px, rng) {
+  // High-contrast dark blotches: coarse 2x2 blocks pick a shade, pixels
+  // mostly follow their blotch with occasional speckle on top.
+  const blotches = [];
+  for (let by = 0; by < 8; by++) {
+    blotches[by] = [];
+    for (let bx = 0; bx < 8; bx++) {
+      blotches[by][bx] = pick(rng, [
+        '#2e2e2e',
+        '#3d3d3d',
+        '#565656',
+        '#6f6f6f',
+        '#454545',
+        '#5f5f5f',
+        '#383838',
+      ]);
+    }
+  }
+  for (let y = 0; y < SRC_PX; y++) {
+    for (let x = 0; x < SRC_PX; x++) {
+      const r = rng();
+      if (r < 0.06) px(x, y, '#242424');
+      else if (r < 0.1) px(x, y, '#8a8a8a');
+      else if (r < 0.2) px(x, y, pick(rng, ['#3d3d3d', '#565656', '#6f6f6f']));
+      else px(x, y, blotches[Math.floor(y / 2)][Math.floor(x / 2)]);
+    }
+  }
+}
+
+function drawStoneBrick(px, rng) {
+  // Large bricks: 2 rows of 8px, alternate row offset by 4px, dark mortar.
+  const mortar = ['#55575a', '#5c5e61', '#4e5053'];
+  const grays = ['#7a7d7f', '#82858a', '#73767a', '#7e8184'];
+  const brickBase = new Map();
+  const baseFor = (band, id) => {
+    const key = `${band}:${id}`;
+    if (!brickBase.has(key)) brickBase.set(key, pick(rng, grays));
+    return brickBase.get(key);
+  };
+  for (let y = 0; y < SRC_PX; y++) {
+    const band = Math.floor(y / 8);
+    const ly = y % 8;
+    const offset = band % 2 === 1 ? 4 : 0;
+    for (let x = 0; x < SRC_PX; x++) {
+      const lx = (x + offset) % 8;
+      if (ly === 7 || lx === 7) {
+        px(x, y, pick(rng, mortar));
+      } else {
+        const base = baseFor(band, Math.floor((x + offset) / 8));
+        px(x, y, rng() < 0.82 ? base : pick(rng, grays));
+      }
+    }
+  }
+}
+
+function drawGravel(px, rng) {
+  // Mixed gray/tan noise, plus a few 2x2 pebble clusters on top.
+  fillNoise(px, rng, ['#8a8078', '#7a726a', '#9a9288', '#6e6660', '#a89c8c', '#7d7468', '#93887a']);
+  for (let i = 0; i < 9; i++) {
+    const x = Math.floor(rng() * (SRC_PX - 1));
+    const y = Math.floor(rng() * (SRC_PX - 1));
+    const color = pick(rng, ['#5f5852', '#b0a494', '#776e64', '#a39884']);
+    px(x, y, color);
+    px(x + 1, y, color);
+    px(x, y + 1, color);
+    px(x + 1, y + 1, color);
+  }
+}
+
+// --- Redstone kit painters -------------------------------------------------
+function rect(px, x0, y0, x1, y1, color) {
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) px(x, y, color);
+}
+const REDS = ['#ff2a1a', '#e5101d', '#ff5340', '#d90429'];
+const REDS_DIM = ['#7a1f16', '#8f2418', '#6d1a12'];
+
+function drawRedstoneWire(px, rng) {
+  rect(px, 1, 7, 14, 8, pick(rng, REDS));
+  rect(px, 7, 1, 8, 14, pick(rng, REDS));
+  px(7, 7, '#ffb3a0'); px(8, 8, '#ffb3a0');
+}
+function torchPainter(on) {
+  return (px, rng) => {
+    rect(px, 7, 9, 8, 15, pick(rng, ['#6b4a2a', '#5d3f24']));
+    for (let y = 3; y <= 8; y++) for (let x = 6; x <= 9; x++) {
+      px(x, y, on ? pick(rng, REDS) : pick(rng, REDS_DIM));
+    }
+    if (on) { rect(px, 6, 2, 9, 3, pick(rng, ['#ffb347', '#ffe08a'])); }
+  };
+}
+const drawRedstoneTorch = torchPainter(true);
+const drawRedstoneTorchOff = torchPainter(false);
+
+function repeaterPainter(on) {
+  return (px, rng) => {
+    fillNoise(px, rng, ['#7d7d7d', '#868686', '#757575', '#8f8f8f']);
+    const crystal = on ? '#ff2a1a' : '#8f2418';
+    rect(px, 3, 3, 5, 5, crystal); rect(px, 10, 3, 12, 5, crystal);
+    rect(px, 7, 7, 8, 8, on ? '#ff5340' : '#6d1a12');
+    rect(px, 3, 11, 12, 12, on ? pick(rng, REDS) : pick(rng, REDS_DIM));
+  };
+}
+const drawRepeater = repeaterPainter(false);
+const drawRepeaterOn = repeaterPainter(true);
+
+function drawComparator(px, rng) {
+  fillNoise(px, rng, ['#7d7d7d', '#868686', '#757575', '#8f8f8f']);
+  for (const [cx, cy] of [[3, 5], [7, 3], [12, 5]]) {
+    rect(px, cx - 1, cy - 1, cx + 1, cy + 1, '#a8a8a8');
+    px(cx, cy, pick(rng, REDS));
+  }
+  rect(px, 3, 12, 12, 13, pick(rng, REDS_DIM));
+}
+function drawPistonSide(px, rng) {
+  // Minecraft-style piston side: vertical wood boards framed by iron bands
+  // top and bottom, darker side edges, corner rivets.
+  const wood = ['#b08a4f', '#a87f47', '#bb9257', '#a37b42'];
+  const colShade = [];
+  for (let x = 0; x < SRC_PX; x++) colShade[x] = pick(rng, wood);
+  for (let y = 2; y <= 13; y++) for (let x = 0; x < SRC_PX; x++) {
+    let c = colShade[x];
+    if (x === 3 || x === 7 || x === 11) c = '#76572f'; // board seams
+    if (x === 0) c = '#8a6a3a';                        // left edge shade
+    if (x === 15) c = '#6e512b';                       // right edge darker
+    if (rng() < 0.06) c = '#8a6a3a';
+    px(x, y, c);
+  }
+  // Iron bands (top lighter, bottom darker so the block reads as framed)
+  rect(px, 0, 0, 15, 0, '#9a9a9a'); rect(px, 0, 1, 15, 1, '#6f6f6f');
+  rect(px, 0, 14, 15, 14, '#5f5f5f'); rect(px, 0, 15, 15, 15, '#4d4d4d');
+  for (const [rx, ry] of [[2, 1], [13, 1], [2, 14], [13, 14]]) px(rx, ry, '#2b2b2b');
+}
+function drawPistonFront(px, rng) {
+  // Piston face: stone frame, inset wooden panel with a bevelled centre
+  // square (light top-left, dark bottom-right) for a raised-face look.
+  fillNoise(px, rng, ['#7d7d7d', '#6f6f6f', '#868686', '#767676']);
+  rect(px, 2, 2, 13, 13, '#a9824a');
+  for (let y = 2; y <= 13; y++) for (let x = 2; x <= 13; x++) {
+    if (x >= 3 && x <= 12 && (y % 4 === 2)) px(x, y, '#8a6a3a'); // plank seams
+  }
+  rect(px, 4, 4, 11, 11, '#b08a4f');
+  rect(px, 4, 4, 11, 4, '#c49c63');       // top bevel light
+  rect(px, 4, 4, 4, 11, '#c49c63');       // left bevel light
+  rect(px, 11, 4, 11, 11, '#76572f');     // right bevel shade
+  rect(px, 4, 11, 11, 11, '#76572f');     // bottom bevel shade
+  rect(px, 6, 6, 9, 9, '#8a6a3a');        // sunken centre
+  rect(px, 6, 6, 9, 6, '#6e512b');
+  for (const [rx, ry] of [[2, 2], [13, 2], [2, 13], [13, 13]]) px(rx, ry, '#3a3a3a');
+}
+function drawPistonHead(px, rng) {
+  // Pushing face: horizontal wood boards with a bevelled outer edge.
+  fillNoise(px, rng, ['#b08a4f', '#a87f47', '#bb9257', '#a37b42']);
+  for (const y of [3, 7, 11]) rect(px, 0, y, 15, y, '#76572f');
+  rect(px, 8, 0, 8, 15, '#8a6a3a');
+  rect(px, 0, 0, 15, 0, '#c49c63');       // top light
+  rect(px, 0, 15, 15, 15, '#6e512b');     // bottom shade
+  rect(px, 0, 0, 0, 15, '#a87f47');       // left mid
+  rect(px, 15, 0, 15, 15, '#76572f');     // right shade
+}
+function leverPainter(on) {
+  return (px, rng) => {
+    // Base plate (also the 3D model's footprint): light top, shaded front.
+    rect(px, 5, 12, 10, 12, '#9a9a9a');
+    rect(px, 4, 13, 11, 13, '#7d7d7d');
+    rect(px, 4, 14, 11, 14, '#555555');
+    rect(px, 7, 11, 8, 12, '#5d5d5d'); // pivot block
+    // Stick: 2px-wide shaded rod leaning left (on) or right (off), red knob.
+    const kx = on ? 3 : 12, ky = 5;
+    for (let i = 0; i <= 10; i++) {
+      const t = i / 10;
+      const cx = Math.round(7.5 + (kx - 7.5) * t);
+      const cy = Math.round(11 + (ky - 11) * t);
+      px(cx, cy, '#a97e4f');       // lit edge
+      px(cx + 1, cy, '#8a6a3f');   // body
+      px(cx + 1, cy + 1, '#6b4a2a'); // shadow edge
+    }
+    if (on) { rect(px, 2, 3, 4, 5, '#d90429'); px(3, 3, '#ff7a66'); }
+    else { rect(px, 11, 3, 13, 5, '#d90429'); px(12, 3, '#ff7a66'); }
+  };
+}
+const drawLeverOff = leverPainter(false);
+const drawLeverOn = leverPainter(true);
+
+function buttonPainter(wood) {
+  return (px, rng) => {
+    const pal = wood ? ['#a9824a', '#b08a4f', '#9c7743'] : ['#8f8f8f', '#7d7d7d', '#9a9a9a'];
+    for (let y = 6; y <= 10; y++) for (let x = 4; x <= 11; x++) px(x, y, pick(rng, pal));
+    rect(px, 4, 6, 11, 6, wood ? '#c49c63' : '#b5b5b5');
+    rect(px, 4, 10, 11, 10, wood ? '#6e512b' : '#555555');
+  };
+}
+const drawButtonStone = buttonPainter(false);
+const drawButtonWood = buttonPainter(true);
+
+function platePainter(wood) {
+  return (px, rng) => {
+    const pal = wood ? ['#b08a4f', '#a87f47'] : ['#8f8f8f', '#7d7d7d'];
+    for (let y = 9; y <= 12; y++) for (let x = 2; x <= 13; x++) px(x, y, pick(rng, pal));
+    rect(px, 2, 9, 13, 9, wood ? '#c49c63' : '#b5b5b5');
+    rect(px, 2, 12, 13, 12, wood ? '#6e512b' : '#555555');
+  };
+}
+const drawPlateStone = platePainter(false);
+const drawPlateWood = platePainter(true);
+
+function lampPainter(on) {
+  return (px, rng) => {
+    fillNoise(px, rng, on ? ['#ffdf6b', '#ffcf4d', '#ffe58a', '#f7bd3a'] : ['#8a7a4a', '#77683e', '#97855a', '#6e6039']);
+    const edge = on ? '#b57e1e' : '#54482a';
+    rect(px, 0, 0, 15, 0, edge); rect(px, 0, 15, 15, 15, edge);
+    rect(px, 0, 0, 0, 15, edge); rect(px, 15, 0, 15, 15, edge);
+  };
+}
+const drawLampOff = lampPainter(false);
+const drawLampOn = lampPainter(true);
+
+function drawObserverFront(px, rng) {
+  fillNoise(px, rng, ['#5a5a5a', '#4d4d4d', '#666666']);
+  rect(px, 4, 4, 11, 11, '#9a9a9a');
+  px(6, 7, '#2b2b2b'); px(9, 7, '#2b2b2b');
+  rect(px, 6, 11, 9, 11, '#2b2b2b');
+  px(8, 14, '#d90429'); px(7, 14, '#d90429');
+}
+function drawObserverSide(px, rng) {
+  fillNoise(px, rng, ['#6f6f6f', '#7d7d7d', '#636363']);
+  rect(px, 0, 7, 15, 8, '#4d4d4d');
+  px(3, 7, '#d90429'); px(8, 7, '#d90429'); px(12, 7, '#d90429');
+}
+function drawDaylightTop(px, rng) {
+  fillNoise(px, rng, ['#b9cdd6', '#a7bfc9', '#c7d8de', '#9fb8c4']);
+  for (const i of [3, 7, 11]) { rect(px, i, 0, i, 15, '#7d9aa8'); rect(px, 0, i, 15, i, '#7d9aa8'); }
+  rect(px, 6, 6, 9, 9, pick(rng, ['#ffe58a', '#fff3b0']));
+}
+function drawDaylightSide(px, rng) {
+  fillNoise(px, rng, ['#a9824a', '#b08a4f', '#9c7743']);
+  rect(px, 0, 5, 15, 8, pick(rng, ['#9fd8e8', '#7fc4d8']));
+  for (const x of [3, 7, 11]) rect(px, x, 5, x, 8, '#4d8fa8');
+}
+function drawTntSide(px, rng) {
+  fillNoise(px, rng, ['#d94f1e', '#c94515', '#e85d24', '#bf3d10']);
+  rect(px, 0, 7, 15, 9, '#e8e0d0');
+  // Crude "TNT" lettering in the white band.
+  rect(px, 1, 7, 3, 7, '#26221e'); px(2, 8, '#26221e'); px(2, 9, '#26221e');
+  px(6, 7, '#26221e'); px(6, 9, '#26221e'); px(8, 7, '#26221e'); px(8, 9, '#26221e'); px(7, 8, '#26221e'); px(9, 7, '#26221e'); px(9, 9, '#26221e');
+  rect(px, 12, 7, 14, 7, '#26221e'); px(13, 8, '#26221e'); px(13, 9, '#26221e');
+}
+function drawTntTop(px, rng) {
+  fillNoise(px, rng, ['#d94f1e', '#c94515', '#e85d24']);
+  rect(px, 6, 6, 9, 9, '#3a2a20');
+  rect(px, 7, 7, 8, 8, '#17120e');
+}
+function drawRedstoneBlock(px, rng) {
+  fillNoise(px, rng, ['#e5101d', '#ff2a1a', '#d90429', '#ff5340']);
+  rect(px, 0, 0, 15, 0, '#7a1208'); rect(px, 0, 15, 15, 15, '#7a1208');
+  rect(px, 0, 0, 0, 15, '#7a1208'); rect(px, 15, 0, 15, 15, '#7a1208');
+}
+function drawSlime(px, rng) {
+  fillNoise(px, rng, ['#8fd14f', '#7cc242', '#9edd66', '#6fb337']);
+  for (let i = 0; i < 6; i++) {
+    const x = Math.floor(rng() * 14), y = Math.floor(rng() * 14);
+    rect(px, x, y, x + 1, y + 1, '#4e8a2a');
+  }
+}
+
+function torchHeadPainter(on) {
+  return (px, rng) => {
+    fillNoise(px, rng, on ? ['#ff2a1a', '#e5101d', '#ff5340'] : ['#7a1f16', '#8f2418', '#6d1a12']);
+    rect(px, 0, 0, 15, 0, on ? '#ffb347' : '#5d1a12');
+  };
+}
+const drawTorchHead = torchHeadPainter(true);
+const drawTorchHeadOff = torchHeadPainter(false);
+
+const PAINTERS = {
+  grass_top: drawGrassTop,
+  grass_side: drawGrassSide,
+  dirt: drawDirt,
+  stone: drawStone,
+  cobblestone: drawCobblestone,
+  planks: drawPlanks,
+  log_side: drawLogSide,
+  log_top: drawLogTop,
+  leaves: drawLeaves,
+  sand: drawSand,
+  glass: drawGlass,
+  brick: drawBrick,
+  water: drawWater,
+  snow: drawSnow,
+  bedrock: drawBedrock,
+  stone_brick: drawStoneBrick,
+  gravel: drawGravel,
+  redstone_wire: drawRedstoneWire,
+  redstone_torch: drawRedstoneTorch,
+  redstone_torch_off: drawRedstoneTorchOff,
+  repeater: drawRepeater,
+  repeater_on: drawRepeaterOn,
+  comparator: drawComparator,
+  piston_side: drawPistonSide,
+  piston_front: drawPistonFront,
+  piston_head: drawPistonHead,
+  lever_off: drawLeverOff,
+  lever_on: drawLeverOn,
+  button_stone: drawButtonStone,
+  button_wood: drawButtonWood,
+  plate_stone: drawPlateStone,
+  plate_wood: drawPlateWood,
+  lamp_off: drawLampOff,
+  lamp_on: drawLampOn,
+  observer_front: drawObserverFront,
+  observer_side: drawObserverSide,
+  daylight_top: drawDaylightTop,
+  daylight_side: drawDaylightSide,
+  tnt_side: drawTntSide,
+  tnt_top: drawTntTop,
+  redstone_block: drawRedstoneBlock,
+  slime: drawSlime,
+  torch_head: drawTorchHead,
+  torch_head_off: drawTorchHeadOff,
+};
+
+// Paint one tile at its native 16x16 resolution onto a fresh transparent
+// canvas. Deterministic: the rng is seeded from the tile name.
+function createTileCanvas(name) {
+  const painter = PAINTERS[name];
+  if (!painter) {
+    throw new Error(`createTileCanvas: unknown tile "${name}"`);
+  }
+  const rng = mulberry32(seedForTile(name));
+  const canvas = document.createElement('canvas');
+  canvas.width = SRC_PX;
+  canvas.height = SRC_PX;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, SRC_PX, SRC_PX);
+  const px = (x, y, color) => {
+    if (x < 0 || y < 0 || x >= SRC_PX || y >= SRC_PX) return;
+    ctx.fillStyle = color;
+    ctx.fillRect(x, y, 1, 1);
+  };
+  painter(px, rng);
+  return canvas;
+}
+
+/**
+ * Compose all tiles into one atlas canvas (left-to-right, top-to-bottom in
+ * TILE_NAMES order) and return it as a THREE.CanvasTexture.
+ *
+ * Filtering: NearestFilter for magnification (crisp pixels) and
+ * NearestMipmapLinearFilter for minification, with a half-texel inset in
+ * the UVs (see getTileUV) to avoid bleeding between tiles.
+ */
+export function createAtlasTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = ATLAS_COLS * TILE_PX;
+  canvas.height = ATLAS_ROWS * TILE_PX;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.imageSmoothingEnabled = false;
+
+  TILE_NAMES.forEach((name, i) => {
+    const col = i % ATLAS_COLS;
+    const row = Math.floor(i / ATLAS_COLS);
+    const tile = createTileCanvas(name);
+    ctx.drawImage(tile, col * TILE_PX, row * TILE_PX, TILE_PX, TILE_PX);
+  });
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.flipY = true; // default; getTileUV assumes this (see its docs)
+  texture.magFilter = THREE.NearestFilter;
+  texture.minFilter = THREE.NearestMipmapLinearFilter;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/**
+ * Data URL (PNG) of a single tile at `size` x `size` pixels, for hotbar
+ * icons. Drawn straight onto a fresh canvas, so the tile is upright
+ * (not flipped by flipY or any UV mapping).
+ *
+ * @param {string} name tile name from TILE_NAMES
+ * @param {number} [size=64] output size in pixels (square)
+ * @returns {string} data URL
+ */
+export function getTileDataURL(name, size = 64) {
+  if (!TILE_NAMES.includes(name)) {
+    throw new Error(`getTileDataURL: unknown tile "${name}"`);
+  }
+  const tile = createTileCanvas(name);
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, size, size);
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(tile, 0, 0, size, size);
+  return canvas.toDataURL('image/png');
+}

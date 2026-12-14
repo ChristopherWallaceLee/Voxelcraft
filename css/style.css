@@ -1,0 +1,510 @@
+/* ========================================
+   Voxelcraft Browser Minecraft — Stylesheet
+   ======================================== */
+
+:root {
+    --bg-color: #1a1a1a;
+    --dirt-light: #c49c63;
+    --dirt-dark: #8b5a2b;
+    --stone-light: #e0e0e0;
+    --stone-dark: #6b6b6b;
+    --button-light: #f5f5f5;
+    --button-dark: #2c2c2c;
+    --hover-green: #4caf50;
+    --crosshair-white: #ffffff;
+    --splash-yellow: #ffeb3b;
+    --hotbar-bg: rgba(30, 30, 30, 0.8);
+    --slot-border-light: #ffffff;
+    --slot-border-dark: #2a2a2a;
+    --info-text: #e0e0e0;
+    --selected-border: #ffffff;
+}
+
+/* === Root & Full-Screen Canvas === */
+html, body {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    font-family: 'Segoe UI', Tahoma, Arial, sans-serif, monospace;
+    background: var(--bg-color);
+    color: var(--info-text);
+    image-rendering: pixelated;
+    -webkit-image-rendering: pixelated;
+    -ms-image-rendering: pixelated;
+}
+
+body {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+}
+
+/* === Importmap & Title Styles === */
+.game-title {
+    font-family: 'Segoe UI', Tahoma, Arial, sans-serif, monospace;
+    font-size: clamp(4rem, 12vw, 8rem);
+    font-weight: 700;
+    text-align: center;
+    margin: 0 0 0.5rem 0;
+    /* Solid light stone color: note text-shadow paints OVER transparent
+       background-clipped text, so gradient-clip + shadow goes muddy dark. */
+    color: #e8e8e8;
+    text-shadow:
+        3px 3px 0 #3a3a3a,
+        6px 6px 0 rgba(0,0,0,0.45),
+        0 0 24px rgba(0,0,0,0.35);
+    letter-spacing: 0.05em;
+}
+
+.subtitle {
+    text-align: center;
+    margin: 0.2rem 0 0.4rem 0;
+    font-size: 1rem;
+    color: #e8e8e8;
+    text-shadow: 1px 1px 2px #000;
+    font-weight: 400;
+}
+
+#splash {
+    display: block;
+    margin-top: 0.35rem;
+    color: var(--splash-yellow);
+    text-shadow:
+        0 0 5px var(--splash-yellow),
+        1px 1px 2px #000;
+    /* rotated + animated pulse, Minecraft-splash style */
+    transform: rotate(-8deg);
+    animation: splashPulse 4s ease-in-out infinite;
+}
+
+@keyframes splashPulse {
+    0%, 100% { transform: rotate(-10deg) scale(1); }
+    50% { transform: rotate(-10deg) scale(1.05); }
+}
+
+/* === Background: Dirt-like via layered radial gradients === */
+body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background:
+        radial-gradient(circle at 20% 30%, #4e2c13 0%, #2a0f04 100%),
+        radial-gradient(circle at 80% 70%, #6b4521 0%, #3d2511 100%),
+        radial-gradient(circle at 40% 60%, #8b5a2b 0%, #5d3a16 100%),
+        radial-gradient(circle at 70% 20%, #aA7C55 0%, #7a5230 100%),
+        radial-gradient(circle at 25% 75%, #d4a853 0%, #a07228 100%),
+        radial-gradient(circle at 65% 80%, #e0c080 0%, #a08850 100%);
+    background-size: 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+    background-repeat: no-repeat;
+    opacity: 0.9;
+    z-index: -1;
+    pointer-events: none;
+}
+
+/* Alternating stripe variant for noise effect */
+body::after {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background-image:
+        radial-gradient(circle at 50% 50%, transparent 0%, transparent 8%, rgba(0,0,0,0.03) 8%, rgba(0,0,0,0.03) 16%,
+                         transparent 16%, transparent 24%, rgba(0,0,0,0.04) 24%, rgba(0,0,0,0.04) 32%,
+                         transparent 32%, transparent 40%, rgba(0,0,0,0.05) 40%, rgba(0,0,0,0.05) 48%,
+                         transparent 48%, transparent 56%, rgba(0,0,0,0.06) 56%, rgba(0,0,0,0.06) 56%,
+                         transparent 64%, transparent 72%, rgba(0,0,0,0.07) 72%, rgba(0,0,0,0.07) 80%,
+                         transparent 80%, transparent 88%, rgba(0,0,0,0.08) 88%, rgba(0,0,0,0.08) 96%,
+                         transparent 96%, transparent 100%);
+    background-size: 200% 200%;
+    animation: dirtNoise 20s linear infinite;
+    pointer-events: none;
+    z-index: -1;
+}
+
+@keyframes dirtNoise {
+    0% { background-position: 0% 0%; }
+    100% { background-position: -200% -200%; }
+}
+
+/* === Buttons: Stone-like =========================================== */
+.mc-btn {
+    font-family: 'Segoe UI', Tahoma, Arial, sans-serif, monospace;
+    font-size: 1rem;
+    font-weight: 600;
+    padding: 0.6rem 1.2rem;
+    margin: 0.4rem 0.2rem;
+    border: 2px solid;
+    border-color: var(--button-light) var(--button-light) var(--button-dark) var(--button-dark);
+    /* light top/left, dark bottom/right */
+    background: linear-gradient(135deg, var(--button-light) 0%, var(--button-dark) 100%);
+    color: var(--button-dark);
+    cursor: pointer;
+    transition: all 0.2s ease;
+    image-rendering: pixelated;
+}
+
+.mc-btn:hover,
+.mc-btn:focus-visible {
+    border-color: var(--hover-green) var(--hover-green) var(--button-dark) var(--button-dark);
+    background: linear-gradient(135deg, var(--hover-green) 0%, #3c8c40 100%);
+    color: #fff;
+    box-shadow: 0 0 12px rgba(76, 175, 80, 0.4);
+}
+
+.mc-btn:active {
+    transform: translateY(1px);
+    border-color: var(--button-dark) var(--button-dark) var(--button-light) var(--button-light);
+    /* invert border on press */
+}
+
+/* === Crosshair: centered white mix-blend-mode:difference ===== */
+#crosshair {
+    position: fixed;
+    width: 24px;
+    height: 24px;
+    top: 50%;
+    left: 50%;
+    margin: -12px 0 0 -12px;
+    pointer-events: none;
+    mix-blend-mode: difference;
+    filter: contrast(1.2) brightness(1.1);
+}
+
+#crosshair::before,
+#crosshair::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    border: 2px solid var(--crosshair-white);
+}
+
+#crosshair::before {
+    height: 20px;
+    transform: rotate(45deg);
+}
+
+#crosshair::after {
+    width: 20px;
+    transform: rotate(-45deg);
+}
+
+/* === HUD & Hidden === */
+.hidden {
+    display: none !important;
+}
+
+#hud {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 40;
+}
+
+#info {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    font-family: 'Segoe UI', monospace;
+    font-size: 0.75rem;
+    white-space: nowrap;
+    color: var(--info-text);
+    text-shadow: 0 0 3px rgba(0,0,0,0.6);
+}
+
+#selected-label {
+    position: absolute;
+    bottom: 60px;
+    left: 50%;
+    transform: translateX(-50%);
+    font-family: 'Segoe UI', monospace;
+    font-size: 0.65rem;
+    padding: 0.15rem 0.4rem;
+    background: rgba(0, 0, 0, 0.7);
+    color: var(--selected-border);
+    border: 1px solid var(--selected-border);
+    white-space: nowrap;
+    opacity: 0;
+    transition: opacity 0.15s ease;
+    pointer-events: none;
+}
+
+#selected-label.visible {
+    opacity: 1;
+}
+
+/* === Chat === */
+#chat {
+    position: absolute;
+    left: 8px;
+    bottom: 108px;
+    width: min(520px, 82vw);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    pointer-events: none;
+}
+
+#chat .msg {
+    width: fit-content;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    background: rgba(0, 0, 0, 0.45);
+    color: #fff;
+    padding: 2px 6px;
+    font-family: 'Segoe UI', monospace;
+    font-size: 0.8rem;
+    text-shadow: 1px 1px 0 rgba(0,0,0,0.8);
+    transition: opacity 0.6s ease;
+}
+
+#chat-input {
+    position: absolute;
+    left: 8px;
+    bottom: 56px;
+    width: min(520px, 82vw);
+    max-width: 82vw;
+    font-family: 'Segoe UI', monospace;
+    font-size: 0.9rem;
+    padding: 0.45rem 0.6rem;
+    color: #fff;
+    background: rgba(0, 0, 0, 0.75);
+    border: 2px solid;
+    border-color: #555 #111 #111 #555;
+    outline: none;
+    pointer-events: auto;
+    z-index: 60;
+}
+
+#hotbar {
+    position: absolute;
+    bottom: 10px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    gap: 0.2rem;
+    pointer-events: auto;
+}
+
+.slot span {
+    position: absolute;
+    top: 1px;
+    left: 3px;
+    font-family: 'Segoe UI', monospace;
+    font-size: 0.6rem;
+    font-weight: 700;
+    color: #fff;
+    text-shadow: 1px 1px 0 rgba(0,0,0,0.8);
+    pointer-events: none;
+    z-index: 2;
+}
+
+.slot img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    image-rendering: pixelated;
+    pointer-events: none;
+}
+
+/* === Hotbar Slots === */
+.slot {
+    width: 36px;
+    height: 36px;
+    flex-shrink: 0;
+    background: var(--hotbar-bg);
+    border: 2px solid;
+    border-color: var(--slot-border-light) var(--slot-border-light) var(--slot-border-dark) var(--slot-border-dark);
+    /* light top/left, dark bottom/right */
+    position: relative;
+    cursor: pointer;
+    image-rendering: pixelated;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.slot:hover {
+    border-color: var(--hover-green) var(--hover-green) var(--slot-border-dark) var(--slot-border-dark);
+    box-shadow: 0 0 8px rgba(76, 175, 80, 0.3);
+}
+
+.slot.selected {
+    border-color: var(--selected-border) var(--selected-border) var(--selected-border) var(--selected-border);
+    box-shadow: 0 0 12px var(--selected-border), 0 0 6px var(--selected-border);
+    background: rgba(255, 255, 255, 0.15);
+}
+
+/* slot number label inside */
+.slot .slot-count {
+    position: absolute;
+    bottom: 2px;
+    right: 2px;
+    font-family: 'Segoe UI', monospace;
+    font-size: 0.6rem;
+    color: var(--info-text);
+    text-shadow: 0 0 2px rgba(0,0,0,0.5);
+    background: rgba(0,0,0,0.4);
+    padding: 1px 3px;
+    border-radius: 2px;
+    pointer-events: none;
+}
+
+/* === HUD Hint === */
+#hint {
+    position: absolute;
+    bottom: 96px;
+    left: 50%;
+    transform: translateX(-50%);
+    white-space: nowrap;
+    font-family: 'Segoe UI', monospace;
+    font-size: 0.6rem;
+    color: #ddd;
+    text-shadow: 0 1px 2px rgba(0,0,0,0.7);
+}
+
+/* === App canvas & title menu (full-screen overlays) === */
+#app {
+    position: fixed;
+    inset: 0;
+}
+
+#app canvas {
+    display: block;
+}
+
+#menu {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.7rem;
+    text-align: center;
+    padding: 1rem;
+    background: rgba(20, 12, 6, 0.45);
+}
+
+#menu label {
+    color: #eee;
+    font-family: 'Segoe UI', monospace;
+    font-size: 0.8rem;
+    text-shadow: 1px 1px 0 rgba(0,0,0,0.8);
+}
+
+#seed-input,
+#player-name {
+    font-family: 'Segoe UI', monospace;
+    font-size: 0.9rem;
+    padding: 0.45rem 0.6rem;
+    width: 220px;
+    max-width: 80vw;
+    color: #fff;
+    background: #222;
+    border: 2px solid;
+    border-color: #555 #111 #111 #555;
+    outline: none;
+}
+
+#seed-input:focus {
+    border-color: var(--hover-green);
+}
+
+#play-btn {
+    font-size: 1.15rem;
+    padding: 0.7rem 3.2rem;
+}
+
+#pause-menu {
+    background: rgba(0, 0, 0, 0.45);
+}
+
+/* === Pause Menu: centered panel ===== */
+#pause-menu {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+    align-items: center;
+    justify-content: center;
+    pointer-events: auto;
+    z-index: 100;
+}
+
+#pause-menu .panel {
+    background: linear-gradient(135deg, var(--button-light) 0%, var(--button-dark) 100%);
+    border: 2px solid;
+    border-color: var(--button-light) var(--button-light) var(--button-dark) var(--button-dark);
+    padding: 2rem 3rem;
+    border-radius: 4px;
+    box-shadow: 0 0 20px rgba(0,0,0,0.5);
+    color: var(--button-dark);
+    font-family: 'Segoe UI', Tahoma, Arial, sans-serif, monospace;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1rem;
+}
+
+#pause-menu h2 {
+    margin: 0;
+    font-size: 1.5rem;
+    color: var(--button-dark);
+}
+
+#pause-menu .mc-btn {
+    width: 120px;
+    padding: 0.5rem 1rem;
+}
+
+/* === Loading === */
+#loading {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: var(--bg-color);
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    z-index: 200;
+}
+
+#loading .spinner {
+    width: 40px;
+    height: 40px;
+    border: 4px solid var(--button-dark);
+    border-top: 4px solid var(--hover-green);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+    image-rendering: pixelated;
+}
+
+@keyframes spin {
+    to { transform: rotate(360deg); }
+}
+
+/* === Menu Controls list styling === */
+#controls {
+    text-align: center;
+    margin-top: 0.5rem;
+    font-size: 0.65rem;
+    color: #666;
+}
+
+/* ========================================
+   Responsive: small screen adjustments
+   ======================================== */
+@media (max-width: 600px) {
+    .slot { width: 30px; height: 30px; }
+    .mc-btn { padding: 0.4rem 0.8rem; font-size: 0.85rem; }
+    #pause-menu .panel { padding: 1rem 1.5rem; }
+}

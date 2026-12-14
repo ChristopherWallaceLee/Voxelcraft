@@ -1,0 +1,577 @@
+// main.js – VoxelCraft core entry point
+// ------------------------------------------------------------
+// Wires together world, player, interaction and UI.
+// Follows the contract described in the prompt.
+//
+// Modules (import paths relative to this file):
+//   blocks.js:   BLOCK, BLOCK_DEFS, HOTBAR_BLOCKS, getBlockDef
+//   textures.js: getTileDataURL
+//   world.js:    VoxelWorld, WORLD_X, WORLD_Y, WORLD_Z, WATER_LEVEL
+//   player.js:   Player
+//   interaction.js: Interaction
+
+import * as THREE from "three";
+import { BLOCK, BLOCK_DEFS, HOTBAR_BLOCKS, getBlockDef, dirFromYaw } from "./blocks.js";
+import { getTileDataURL } from "./textures.js";
+import { VoxelWorld, WORLD_X, WORLD_Y, WORLD_Z, WATER_LEVEL } from "./world.js";
+import { Player } from "./player.js";
+import { Interaction } from "./interaction.js";
+import { Multiplayer, DEFAULT_WS_URL } from "./multiplayer.js";
+import { RedstoneEngine } from "./redstone.js";
+
+// ------------------------------------------------------------
+// UI helpers
+const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => document.querySelectorAll(sel);
+
+// ------------------------------------------------------------
+// Global state
+let selectedSlot = 0;           // index in hotbarBlocks (0..9)
+let hotbarBlocks = [...HOTBAR_BLOCKS]; // mutable copy
+let editsMap = new Map();       // "x,y,z" -> block id
+let saveTimeout = null;
+let started = false;
+let lastInfoUpdate = 0;
+let mp = null;
+let applyingRemote = false;
+let mpPosTimer = 0;
+let lastWsUrl = null;
+let lastName = null;
+let redstone = null;
+let daySignal = 0;
+let chatting = false;
+let clock = new THREE.Clock();
+let fpsCounter = { frames: 0, time: 0 };
+
+// ------------------------------------------------------------
+// 1. Renderer & Scene
+const appDiv = $("#app");
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+appDiv.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog("#87ceeb", 20, 200);
+scene.background = new THREE.Color("#87ceeb");
+
+// Camera: fov 75, positioned above centre
+const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+camera.position.set(WORLD_X / 2, WORLD_Y + 10, WORLD_Z / 2);
+
+// ------------------------------------------------------------
+// 2. Lighting + Day‑cycle
+const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444444, 0.8);
+scene.add(hemiLight);
+const dirLight = new THREE.DirectionalLight(0xffffff, 0.6);
+scene.add(dirLight);
+
+// Sun mesh – a yellow box orbiting the world centre
+const sunGeom = new THREE.BoxGeometry(5, 5, 5);
+const sunMat = new THREE.MeshBasicMaterial({ color: 0xffff00 });
+const sunMesh = new THREE.Mesh(sunGeom, sunMat);
+scene.add(sunMesh);
+
+let dayStart = performance.now();
+const DAY_DURATION = 5 * 60 * 1000; // 5 minutes in ms
+
+function updateDayCycle() {
+  const elapsed = (performance.now() - dayStart) % DAY_DURATION;
+  const t = elapsed / DAY_DURATION; // 0‑1
+  // Sky colour: day → sunset → night → sunrise
+  const dayColor = new THREE.Color("#87ceeb");
+  const sunsetColor = new THREE.Color("#ff9a5c");
+  const nightColor = new THREE.Color("#0b1026");
+  let sky;
+  if (t < 0.35) {
+    sky = dayColor.clone().lerp(sunsetColor, t / 0.35);
+  } else if (t < 0.65) {
+    sky = sunsetColor.clone().lerp(nightColor, (t - 0.35) / 0.30);
+  } else {
+    sky = nightColor.clone().lerp(dayColor, (t - 0.65) / 0.35);
+  }
+  scene.background.set(sky);
+  scene.fog.color.set(sky);
+
+  // Light intensity never below ~0.3 for night
+  const intensity = Math.max(0.3, 0.7 * Math.cos(t * Math.PI * 2));
+  hemiLight.intensity = intensity;
+  dirLight.intensity = intensity * 0.8;
+  daySignal = Math.max(0, Math.min(15, Math.round(((intensity - 0.3) / 0.4) * 15)));
+
+  // Sun orbit: radius slightly larger than world diagonal
+  const radius = Math.max(WORLD_X, WORLD_Z) * 0.8;
+  const angle = t * Math.PI * 2;
+  sunMesh.position.set(
+    WORLD_X / 2 + Math.cos(angle) * radius,
+    WORLD_Y + 30 + Math.sin(angle) * radius,
+    WORLD_Z / 2
+  );
+}
+
+// ------------------------------------------------------------
+// 3. ~20 translucent cloud boxes y=WORLD_Y+10 drifting +x wrap
+const cloudGroup = new THREE.Group();
+scene.add(cloudGroup);
+function createClouds() {
+  const cloudGeom = new THREE.BoxGeometry(12, 4, 12);
+  const cloudMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5 });
+  for (let i = 0; i < 20; i++) {
+    const mesh = new THREE.Mesh(cloudGeom, cloudMat);
+    mesh.position.set(
+      Math.random() * WORLD_X,
+      WORLD_Y + 10,
+      Math.random() * WORLD_Z
+    );
+    cloudGroup.add(mesh);
+  }
+}
+createClouds();
+function updateClouds(dt) {
+  cloudGroup.children.forEach((c) => {
+    c.position.x += dt * 0.5; // slow drift toward +x
+    c.position.z += dt * 0.3;
+    // wrap around world bounds
+    if (c.position.x > WORLD_X) c.position.x -= WORLD_X;
+    if (c.position.z > WORLD_Z) c.position.z -= WORLD_Z;
+  });
+}
+
+// ------------------------------------------------------------
+// 4. World + persistence
+const world = new VoxelWorld();
+
+// Seed resolution: ?seed= wins else #seed-input else random int
+function getSeedFromURL() {
+  const match = location.search.match(/[?&]seed=([^&]+)/i);
+  return match ? decodeURIComponent(match[1]) : null;
+}
+let seed = getSeedFromURL();
+if (!seed) {
+  const inputVal = $("#seed-input")?.value?.trim();
+  seed = inputVal || Math.random().toString(36).substring(2, 10);
+}
+// World hashes seeds with `>>> 0`, which collapses any string to 0 —
+// convert the display seed to a stable 32-bit int before generating.
+function seedToInt(s) {
+  s = String(s);
+  if (/^-?\d+$/.test(s)) return parseInt(s, 10) | 0;
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h | 0;
+}
+world.generate(seedToInt(seed));
+
+// Monkey‑patch setBlock to record edits; debounce 500ms save to localStorage
+const originalSetBlock = world.setBlock.bind(world);
+world.setBlock = (x, y, z, id) => {
+  const key = `${x},${y},${z}`;
+  if (id === 0) {
+    editsMap.delete(key);
+  } else {
+    editsMap.set(key, id);
+  }
+  saveSoon();
+  if (!applyingRemote && mp && mp.connected) mp.sendEdit(x, y, z, id);
+  const result = originalSetBlock(x, y, z, id);
+  if (redstone) redstone.notify(x, y, z);
+  return result;
+};
+
+function saveSoon() {
+  if (saveTimeout) clearTimeout(saveTimeout);
+  saveTimeout = setTimeout(() => {
+    const data = {
+      seed,
+      edits: Array.from(editsMap.entries()), // [[key, id], ...]
+    };
+    localStorage.setItem("voxelcraft-save-v1", JSON.stringify(data));
+  }, 500);
+}
+
+function loadSavedEdits() {
+  const raw = localStorage.getItem("voxelcraft-save-v1");
+  if (!raw) return;
+  try {
+    const { seed: savedSeed, edits } = JSON.parse(raw);
+    if (savedSeed !== seed) return;
+    edits.forEach(([key, id]) => {
+      const [x, y, z] = key.split(",").map(Number);
+      originalSetBlock(x, y, z, id);
+    });
+    // re‑populate editsMap for future saves
+    editsMap = new Map(edits);
+  } catch (_) {}
+}
+loadSavedEdits();
+
+// ------------------------------------------------------------
+// 5. Hotbar UI
+function buildHotbar() {
+  const hotbarDiv = $("#hotbar");
+  hotbarDiv.innerHTML = "";
+  hotbarBlocks.forEach((id, idx) => {
+    const slot = document.createElement("div");
+    slot.className = "slot" + (idx === selectedSlot ? " selected" : "");
+    slot.dataset.idx = idx;
+    const def = getBlockDef(id);
+    if (!def) return; // skip unknown ids (forEach callback: return = continue)
+    const tex = getTileDataURL(def.tiles.side || def.tiles.top);
+    const img = document.createElement("img");
+    img.src = tex;
+    const num = document.createElement("span");
+    num.textContent = idx + 1;
+    slot.appendChild(img);
+    slot.appendChild(num);
+    hotbarDiv.appendChild(slot);
+  });
+}
+buildHotbar();
+
+function flashSelectedLabel(name) {
+  const label = $("#selected-label");
+  label.textContent = name;
+  label.style.transition = "opacity 0.2s";
+  label.style.opacity = "1";
+  setTimeout(() => { label.style.opacity = "0"; }, 1200);
+}
+
+function selectSlot(idx) {
+  // wrap around HOTBAR_BLOCKS length (10 slots)
+  selectedSlot = (idx % HOTBAR_BLOCKS.length + HOTBAR_BLOCKS.length) % HOTBAR_BLOCKS.length;
+  buildHotbar();
+  const def = getBlockDef(hotbarBlocks[selectedSlot]);
+  flashSelectedLabel(def.name);
+}
+
+// Click on a hotbar slot
+$("#hotbar").addEventListener("click", (e) => {
+  const slot = e.target.closest(".slot");
+  if (!slot) return;
+  const idx = Number(slot.dataset.idx);
+  selectSlot(idx);
+});
+
+// Keyboard digits 1‑9 (only when not focused on an input)
+window.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "INPUT") return;
+  if (e.key >= "1" && e.key <= "9") {
+    selectSlot(parseInt(e.key) - 1);
+  }
+});
+
+// Mouse wheel – cycle slots (only when pointer is locked, per spec)
+window.addEventListener("wheel", (e) => {
+  // The spec says "only when pointerLocked"; we gate on global pointerLockState
+  if (!document.pointerLockElement) return;
+  if (e.deltaY < 0) selectSlot(selectedSlot - 1);
+  else if (e.deltaY > 0) selectSlot(selectedSlot + 1);
+});
+
+function onPick(blockId) {
+  // If the picked block is in the hotbar, switch selection to it;
+  // otherwise replace the current slot's block & icon.
+  if (HOTBAR_BLOCKS.includes(blockId)) {
+    const newIdx = HOTBAR_BLOCKS.indexOf(blockId);
+    selectSlot(newIdx);
+  } else {
+    hotbarBlocks[selectedSlot] = blockId;
+    const def = getBlockDef(blockId);
+    if (!def) return;
+    const tex = getTileDataURL(def.tiles.side || def.tiles.top);
+    const slotEl = $(`#hotbar .slot[data-idx='${selectedSlot}'] img`);
+    if (slotEl) slotEl.src = tex;
+    flashSelectedLabel(def.name);
+  }
+}
+
+// ------------------------------------------------------------
+// 6. Player + Interaction
+const player = new Player(camera, world);
+const interaction = new Interaction(world, camera, scene, {
+  player,
+  onEdit: saveSoon,
+  onPick,
+  getSelectedBlock: () => hotbarBlocks[selectedSlot],
+  getFacingDir: () => dirFromYaw(player.yaw),
+  onUseBlock: (x, y, z, id) => useBlock(x, y, z, id),
+});
+
+// ------------------------------------------------------------
+// 6b. Multiplayer (optional): connects only if a relay URL is configured
+// (the ?mp=wss://... query param, or DEFAULT_WS_URL in multiplayer.js).
+mp = new Multiplayer(scene);
+mp.onRemoteEdit = (x, y, z, id) => {
+  applyingRemote = true;
+  world.setBlock(x, y, z, id); // patched wrapper records it, flag stops re-broadcast
+  applyingRemote = false;
+};
+mp.onDisconnect = () => {
+  if (started) document.exitPointerLock(); // lockchange handler shows pause menu
+};
+mp.onChat = (name, text) => addChatMessage(name, text, false);
+mp.onRedstate = (m) => { if (redstone && m.kind === 'compMode') redstone.setComparatorMode(m.x, m.y, m.z, m.mode); };
+
+// ------------------------------------------------------------
+// 6c. Redstone engine + chat UI
+redstone = new RedstoneEngine(world, {
+  setBlock: (x, y, z, id) => world.setBlock(x, y, z, id),
+  getPlayerCells: () => {
+    const cells = [{ x: player.pos.x, y: player.pos.y, z: player.pos.z }];
+    if (mp) for (const p of mp.players.values()) {
+      cells.push({ x: p.group.position.x, y: p.group.position.y, z: p.group.position.z });
+    }
+    return cells;
+  },
+  getDaySignal: () => daySignal,
+});
+
+function useBlock(x, y, z, id) {
+  if (id === BLOCK.LEVER_OFF) world.setBlock(x, y, z, BLOCK.LEVER_ON);
+  else if (id === BLOCK.LEVER_ON) world.setBlock(x, y, z, BLOCK.LEVER_OFF);
+  else if (id === BLOCK.BUTTON_STONE || id === BLOCK.BUTTON_WOOD ||
+           id === BLOCK.BUTTON_STONE_PRESSED || id === BLOCK.BUTTON_WOOD_PRESSED) {
+    redstone?.pressButton(x, y, z);
+  } else if (id >= BLOCK.COMPARATOR_N && id <= BLOCK.COMPARATOR_W) {
+    const mode = redstone?.toggleComparatorMode(x, y, z);
+    if (mode != null && mp?.connected) mp.sendRedstate(x, y, z, mode);
+  }
+}
+
+// --- Chat -------------------------------------------------------------------
+const chatEl = $("#chat");
+const chatInput = $("#chat-input");
+function addChatMessage(name, text, self = false) {
+  if (!chatEl) return;
+  const row = document.createElement("div");
+  row.className = "msg";
+  const who = document.createElement("span");
+  who.textContent = name;
+  who.style.color = self ? "#7dd87d" : "#ffd75e";
+  const body = document.createElement("span");
+  body.textContent = ": " + text;
+  row.append(who, body);
+  chatEl.appendChild(row);
+  while (chatEl.children.length > 12) chatEl.firstChild.remove();
+  setTimeout(() => { row.style.opacity = "0.35"; }, 10000);
+}
+function relockPointer() {
+  try {
+    const p = renderer.domElement.requestPointerLock();
+    if (p && p.catch) p.catch(() => {});
+  } catch {}
+}
+function openChat() {
+  if (!started || chatting || !chatInput) return;
+  chatting = true;
+  player.keys.clear();
+  document.exitPointerLock?.(); // pointerlockchange handler skips pause while chatting
+  chatInput.classList.remove("hidden");
+  chatInput.value = "";
+  chatInput.focus();
+}
+function closeChat(sendMsg) {
+  if (!chatting) return;
+  const text = chatInput.value.trim();
+  chatting = false;
+  chatInput.classList.add("hidden");
+  chatInput.blur();
+  if (sendMsg && text) {
+    addChatMessage(mp?.name || lastName || "Player", text, true);
+    if (mp?.connected) mp.sendChat(text);
+  }
+  relockPointer();
+}
+window.addEventListener("keydown", (e) => {
+  if (chatting) {
+    if (e.code === "Enter" || e.code === "NumpadEnter") { e.preventDefault(); closeChat(true); }
+    else if (e.code === "Escape") { e.preventDefault(); closeChat(false); }
+    return;
+  }
+  if (!started || document.activeElement?.tagName === "INPUT") return;
+  if (e.code === "KeyT" || e.code === "Enter" || e.code === "NumpadEnter") {
+    e.preventDefault();
+    openChat();
+  }
+});
+renderer.domElement.addEventListener("click", () => {
+  if (started && !chatting && !document.pointerLockElement) relockPointer();
+});
+
+// Connect to the relay, adopt its seed + catch-up edits, spawn in. Resolves
+// true on success, false when no relay URL is configured (single-player).
+async function connectMultiplayer() {
+  const wsUrl = new URLSearchParams(location.search).get("mp") || DEFAULT_WS_URL;
+  if (!wsUrl) return false;
+  const savedName = localStorage.getItem("voxelcraft-name") || "";
+  const inputName = $("#player-name")?.value?.trim() || "";
+  const name = inputName || savedName || lastName || `Player${Math.floor(Math.random() * 900 + 100)}`;
+  localStorage.setItem("voxelcraft-name", name);
+  lastWsUrl = wsUrl;
+  lastName = name;
+  const welcome = await mp.connect(wsUrl, name);
+  seed = String(welcome.seed);
+  world.generate(seedToInt(seed));
+  if (redstone) redstone.rescan();
+  editsMap.clear();
+  applyingRemote = true;
+  for (const e of welcome.edits || []) world.setBlock(e.x, e.y, e.z, e.id);
+  applyingRemote = false;
+  if (redstone) for (const r of welcome.redstates || []) redstone.setComparatorMode(r.x, r.y, r.z, r.mode);
+  for (const c of welcome.chats || []) addChatMessage(c.name, c.text, false);
+  mp.adoptPlayers(welcome.players);
+  player.spawn();
+  return true;
+}
+
+// ------------------------------------------------------------
+// 7. UI Buttons
+$("#play-btn").addEventListener("click", async (e) => {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  const oldText = btn.textContent;
+  btn.textContent = "Connecting… (a sleeping server takes ~1 min to wake)";
+  try {
+    await connectMultiplayer(); // no-op (false) in single-player mode
+  } catch (err) {
+    console.warn("[mp] connect failed:", err);
+    flashSelectedLabel("Multiplayer connect failed — press Play to retry");
+    btn.disabled = false;
+    btn.textContent = oldText;
+    return;
+  }
+  btn.disabled = false;
+  btn.textContent = oldText;
+  $("#menu").classList.add("hidden");
+  $("#hud").classList.remove("hidden");
+  started = true;
+  renderer.domElement.requestPointerLock();
+});
+
+// Resume from pause (reconnects multiplayer first if it dropped)
+$("#resume-btn").addEventListener("click", async () => {
+  if (lastWsUrl && mp && !mp.connected) {
+    try { await connectMultiplayer(); } catch (err) { console.warn("[mp] reconnect failed:", err); }
+  }
+  $("#pause-menu").classList.add("hidden");
+  started = true;
+  renderer.domElement.requestPointerLock();
+});
+
+// Respawn
+$("#respawn-btn").addEventListener("click", () => {
+  player.spawn();
+  $("#pause-menu").classList.add("hidden");
+  started = true;
+  renderer.domElement.requestPointerLock();
+});
+
+// New World – clear storage and reload with random seed
+$("#new-world-btn").addEventListener("click", () => {
+  localStorage.removeItem("voxelcraft-save-v1");
+  const newSeed = Math.random().toString(36).substring(2, 10);
+  location.href = location.pathname + "?seed=" + newSeed;
+});
+
+// Pointer‑lock exit → show pause menu
+document.addEventListener("pointerlockchange", () => {
+  if (chatting) return; // chat deliberately exits lock — don't show pause
+  if (document.pointerLockElement !== renderer.domElement && started) {
+    started = false;
+    $("#pause-menu").classList.remove("hidden");
+  }
+});
+
+// ------------------------------------------------------------
+// 8. Splash text – random sentence into #splash
+const splashTexts = [
+  "Explore the endless blocks!",
+  "Build, dig, survive.",
+  "Craft your own world.",
+  "Voxel adventures await.",
+  "Press Play to begin!"
+];
+$("#splash").textContent = splashTexts[Math.floor(Math.random() * splashTexts.length)];
+
+// Prefill the multiplayer name from last session
+{
+  const saved = localStorage.getItem("voxelcraft-name");
+  const input = $("#player-name");
+  if (saved && input) input.value = saved;
+}
+
+// ------------------------------------------------------------
+// 9. Main render loop
+function animate() {
+  requestAnimationFrame(animate);
+
+  const dt = Math.min(clock.getDelta(), 0.1); // clamp delta
+
+  // FPS counter
+  fpsCounter.frames++;
+  fpsCounter.time += dt;
+  if (fpsCounter.time >= 1) {
+    const fps = Math.round(fpsCounter.frames / fpsCounter.time);
+    fpsCounter.frames = 0;
+    fpsCounter.time = 0;
+    window.__fps = fps;
+  }
+
+  updateDayCycle();
+  updateClouds(dt);
+  player.update(dt);
+  interaction.update();
+  if (redstone) redstone.tick(dt);
+
+  if (mp && mp.connected) {
+    mp.update(dt);
+    mpPosTimer -= dt;
+    if (mpPosTimer <= 0) {
+      mpPosTimer = 0.1;
+      mp.sendPos(player.pos, player.yaw, player.pitch, player.fly);
+    }
+  }
+
+  if (world.dirty) {
+    // remove previous mesh
+    if (world.mesh) {
+      scene.remove(world.mesh);
+      if (world.mesh.geometry) world.mesh.geometry.dispose();
+    }
+    world.mesh = world.buildMesh();
+    if (world.mesh) scene.add(world.mesh);
+    world.dirty = false;
+  }
+
+  renderer.render(scene, camera);
+
+  // periodic HUD info update (every 250 ms)
+  const now = performance.now();
+  if (now - lastInfoUpdate > 250) {
+    const pos = player.pos;
+    const mode = player.fly ? "Fly" : "Walk";
+    const def = getBlockDef(hotbarBlocks[selectedSlot]);
+    const playerCount = mp && mp.connected ? mp.players.size + 1 : 1;
+    const info = `FPS: ${window.__fps || ""} | X:${pos.x.toFixed(1)} Y:${pos.y.toFixed(1)} Z:${pos.z.toFixed(1)} | Seed:${seed} | Mode:${mode} | Block:${def.name} | Players:${playerCount}`;
+    $("#info").textContent = info;
+    lastInfoUpdate = now;
+  }
+}
+animate();
+
+// ------------------------------------------------------------
+// Resize handling
+window.addEventListener("resize", () => {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  renderer.setSize(w, h);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+});
+
+ // ------------------------------------------------------------
+ // End of main.js

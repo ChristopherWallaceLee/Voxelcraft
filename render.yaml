@@ -1,0 +1,25 @@
+# Render Blueprint for Voxelcraft multiplayer.
+# Prefer the manual dashboard steps in MULTIPLAYER.md if anything here is
+# rejected — the blueprint is a convenience shortcut for the same two services.
+services:
+  # 1) Relay: tiny Node WebSocket server (free web service)
+  - type: web
+    name: voxelcraft-mp-relay
+    runtime: node
+    plan: free
+    rootDir: server
+    buildCommand: npm install
+    startCommand: node server.js
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # Optional: fix the world seed across restarts (edits still reset).
+      # - key: SEED
+      #   value: "777"
+
+  # 2) Game client: static files (free static site, never sleeps)
+  - type: web
+    name: voxelcraft-mp
+    runtime: static
+    buildCommand: echo "static files, no build step"
+    staticPublishPath: .

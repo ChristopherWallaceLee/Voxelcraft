@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Voxelcraft — Browser Minecraft</title>
+    <link rel="stylesheet" href="css/style.css">
+    <script type="importmap">
+        {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+    </script>
+</head>
+<body>
+    <div id="app"></div>
+    <div id="hud" class="hidden">
+        <div id="crosshair"></div>
+        <div id="info"></div>
+        <div id="selected-label"></div>
+        <div id="chat"></div>
+        <input id="chat-input" class="hidden" type="text" placeholder="Chat… (Enter to send, Esc to cancel)" maxlength="256" autocomplete="off">
+        <div id="hotbar"></div>
+        <div id="hint">WASD move · Mouse look · LMB break · RMB use/place · T chat · F fly · 1–9 / wheel select</div>
+    </div>
+    <div id="menu">
+        <h1 class="game-title">VOXELCRAFT</h1>
+        <p class="subtitle">A tiny Minecraft clone in your browser<span id="splash"> Random seed</span></p>
+        <label>Seed</label>
+        <input id="seed-input" type="text" placeholder="Random">
+        <label>Name</label>
+        <input id="player-name" type="text" placeholder="Player" maxlength="24">
+        <button id="play-btn" class="mc-btn">Play</button>
+        <div id="controls">
+            Move: WASD, Jump: Space, Sprint: Shift, Fly: F, Break: LMB, Place: RMB, Pick: MMB, Select: 1-9/wheel
+        </div>
+    </div>
+    <div id="pause-menu" class="hidden">
+        <h2>Game Paused</h2>
+        <button id="resume-btn">Resume</button>
+        <button id="respawn-btn">Respawn</button>
+        <button id="new-world-btn">New World</button>
+    </div>
+    <script type="module" src="./js/main.js"></script>
+</body>
+</html>
