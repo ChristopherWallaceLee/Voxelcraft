@@ -249,13 +249,14 @@ function buildHotbar() {
     slot.className = "slot" + (idx === selectedSlot ? " selected" : "");
     slot.dataset.idx = idx;
     const def = getBlockDef(id);
-    if (!def) return; // skip unknown ids (forEach callback: return = continue)
-    const tex = getTileDataURL(def.tiles.side || def.tiles.top);
-    const img = document.createElement("img");
-    img.src = tex;
+    if (def) {
+      const tex = getTileDataURL(def.tiles.side || def.tiles.top);
+      const img = document.createElement("img");
+      img.src = tex;
+      slot.appendChild(img);
+    }
     const num = document.createElement("span");
     num.textContent = idx + 1;
-    slot.appendChild(img);
     slot.appendChild(num);
     hotbarDiv.appendChild(slot);
   });

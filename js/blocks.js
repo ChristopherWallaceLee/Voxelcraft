@@ -76,6 +76,8 @@ export const BLOCK = {
   GEN_DIAMOND: 88,
   GEN_EMERALD: 89,
   SHOP: 90,
+  SWORD: 91,
+  WOOL_PURPLE: 92,
 };
 
 // Per-block metadata. `tiles` names refer to TILE_NAMES in textures.js.
@@ -403,6 +405,7 @@ rsDef(BLOCK.TNT_PRIMED, 'TNT (primed)', { top: 'tnt_top', bottom: 'tnt_top', sid
 rsDef(BLOCK.REDSTONE_BLOCK, 'Block of Redstone', all('redstone_block'));
 rsDef(BLOCK.SLIME_BLOCK, 'Slime Block', all('slime'));
 rsDef(BLOCK.SWORD, 'Diamond Sword', all('diamond_sword'), { solid: false, transparent: true, item: true });
+rsDef(BLOCK.WOOL_PURPLE, 'Purple Wool', all('wool_purple'));
 
 // Blocks offered in the hotbar, in slot order (left to right).
 // Number keys select slots 1–9; the wheel cycles through all of them.

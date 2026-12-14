@@ -77,6 +77,7 @@ export const TILE_NAMES = [
   'gen_emerald',
   'shop',
   'diamond_sword',
+  'wool_purple',
 ];
 
 export const ATLAS_COLS = 8;
@@ -790,6 +791,7 @@ const drawWoolBlue = woolPainter(['#2f5fd0', '#2a55c0', '#3a72e8', '#274fae', '#
 const drawWoolGreen = woolPainter(['#3c9a3c', '#348a34', '#48a848', '#2e7d2e', '#409e40'], ['#256b25', '#2a752a']);
 const drawWoolYellow = woolPainter(['#e8c832', '#d9b828', '#f2d24d', '#cfa820', '#eccd3c'], ['#b08e18', '#be9c1e']);
 const drawWoolWhite = woolPainter(['#ececec', '#e2e2e2', '#f4f4f4', '#dcdcdc', '#e8e8e8'], ['#c2c2c2', '#cbcbcb']);
+const drawWoolPurple = woolPainter(['#8e44ad', '#7d3c98', '#9b59b6', '#6c3483', '#884ea0'], ['#5b2c6f', '#633974']);
 function bedPainter(palette, dark) {
   return (px, rng) => {
     // Coloured blanket with a white pillow stripe at the top.
@@ -937,6 +939,7 @@ const PAINTERS = {
   wool_green: drawWoolGreen,
   wool_yellow: drawWoolYellow,
   wool_white: drawWoolWhite,
+  wool_purple: drawWoolPurple,
   bed_red: drawBedRed,
   bed_blue: drawBedBlue,
   bed_green: drawBedGreen,

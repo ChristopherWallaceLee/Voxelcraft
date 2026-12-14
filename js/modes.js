@@ -13,7 +13,7 @@ const BEDWARS_TEAMS = [
 ];
 const BRIDGE_TEAMS = [
   { name: 'West', wool: BLOCK.WOOL_RED, color: 0xd63a2f },
-  { name: 'East', wool: BLOCK.WOOL_BLUE, color: 0x2f6fd0 },
+  { name: 'East', wool: BLOCK.WOOL_PURPLE, color: 0x8e44ad },
 ];
 const PICKUP_COLORS = { iron: 0xd8d8d8, gold: 0xf7d038, diamond: 0x4fe3e0, emerald: 0x2ecc71 };
 const GEN_INTERVALS = { iron: 1.0, gold: 2.5, diamond: 4.0, emerald: 5.0 };
@@ -175,8 +175,8 @@ export class GameModes {
     return t ? { x: t.ix - 5, y: 43, z: t.iz - 5 } : null;
   }
   _portalZone(defTeam) {
-    if (defTeam === 1) { const s = this.eastShift || 0; return { minX: 139 - s, maxX: 140 - s, minY: 43, maxY: 45, minZ: 79, maxZ: 82, center: new THREE.Vector3(139.5 - s, 44, 80.5) }; }
-    return { minX: 21, maxX: 22, minY: 43, maxY: 45, minZ: 79, maxZ: 82, center: new THREE.Vector3(21.5, 44, 80.5) };
+    if (defTeam === 1) { const s = this.eastShift || 0; return { minX: 137 - s, maxX: 140 - s, minY: 38, maxY: 44, minZ: 79, maxZ: 81, center: new THREE.Vector3(138.5 - s, 42, 80.5) }; }
+    return { minX: 20, maxX: 23, minY: 38, maxY: 44, minZ: 79, maxZ: 81, center: new THREE.Vector3(21, 42, 80.5) };
   }
   _botGroundY(x, z) {
     const w = this.world;
@@ -216,10 +216,7 @@ export class GameModes {
         for (let z = z0 + inset; z <= z1 - inset; z++)
           this._set(x, y, z, d <= 2 ? BLOCK.DIRT : BLOCK.STONE);
     }
-    const cx = Math.floor((x0 + x1) / 2), cz = Math.floor((z0 + z1) / 2);
-    for (let y = 3; y <= 33; y++)
-      for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++)
-        this._set(cx + dx, y, cz + dz, BLOCK.STONE);
+    // No centre pillar into the void — tapered layers only.
   }
   _buildBedWars() {
     this._clearWorld();
@@ -260,7 +257,7 @@ export class GameModes {
   _portalFrame(x) {
     for (const z of [78, 82]) for (let y = 42; y <= 45; y++) this._set(x, y, z, BLOCK.OBSIDIAN);
     for (let z = 78; z <= 82; z++) this._set(x, 45, z, BLOCK.OBSIDIAN);
-    for (let z = 79; z <= 81; z++) for (const y of [43, 44]) this._set(x, y, z, BLOCK.PORTAL);
+    // (portal blocks live in the scoring pit floor, dug by _buildBridge)
   }
   _buildBridge() {
     this._clearWorld();
@@ -274,17 +271,30 @@ export class GameModes {
       }
       this._rectFoundation(x0, x1, 73, 87);
     }
+    // Scoring pits at the far end of each island (behind the defender's
+    // spawn): a hole dug into the island top with portal blocks at its floor.
+    // Jump in to score.
+    const digPit = (x0) => {
+      for (let x = x0; x <= x0 + 2; x++) for (let z = 79; z <= 81; z++) {
+        this._set(x, 42, z, BLOCK.AIR);
+        this._set(x, 41, z, BLOCK.AIR);
+        this._set(x, 40, z, BLOCK.PORTAL);
+      }
+    };
+    digPit(20);
+    digPit(138 - shift);
     this._portalFrame(21);
     this._portalFrame(139 - shift);
-    // Starter bridge stubs reaching out from each island, two blocks deep.
-    for (let x = 44; x <= 59; x++) {
-      this._set(x, 42, 80, BLOCK.COBBLESTONE); this._set(x, 41, 80, BLOCK.COBBLESTONE);
+    // Prebuilt bridge halves on a stone causeway extending 6 blocks below
+    // deck level: west half red wool, east half purple wool. The east side
+    // slides west until the two halves touch (see _shiftEastIsland).
+    const segment = (x, woolId) => {
+      this._set(x, 42, 80, woolId);
+      for (let y = 36; y <= 41; y++) this._set(x, y, 80, BLOCK.STONE);
       this._clearColumn(x, 80, 43, 50);
-    }
-    for (let x = 101 - shift; x <= 116 - shift; x++) {
-      this._set(x, 42, 80, BLOCK.COBBLESTONE); this._set(x, 41, 80, BLOCK.COBBLESTONE);
-      this._clearColumn(x, 80, 43, 50);
-    }
+    };
+    for (let x = 44; x <= 59; x++) segment(x, BLOCK.WOOL_RED);
+    for (let x = 101 - shift; x <= 116 - shift; x++) segment(x, BLOCK.WOOL_PURPLE);
   }
 
   // ---- lifecycle -------------------------------------------------------------
@@ -313,6 +323,8 @@ export class GameModes {
     this.respawnTimer = 0; this.eliminated = false; this.spectator = false;
     this.eastShift = Math.max(0, Math.min(41, parseInt(opts.initialShift, 10) || 0));
     this._shiftTimer = 0;
+    this.bridgeStarted = false;
+    this._bridgeCountdown = 0;
     this.goalTimer = 0; this._time = 0; this._hudTimer = 1; this._bedTimer = 0;
     this._statusTimer = 0; this._statusText = ''; this._bannerText = ''; this._bannerTimer = 0;
     this.winner = -1; this.ended = false;
@@ -322,15 +334,20 @@ export class GameModes {
     const spawn = this._spawnFor(this.localTeam);
     this._teleportPlayer(spawn.pos, spawn.yaw);
     try { if (this.player) this.player.fly = false; } catch {}
-    // Spawn loadout (both modes): sword + team wool + building blocks.
+    // Spawn loadout.
     const woolId = (this._teams()[this.localTeam] || {}).wool || BLOCK.WOOL_RED;
     this._setHotbar(0, BLOCK.SWORD);
     this._setHotbar(1, woolId);
-    this._setHotbar(2, BLOCK.PLANKS);
-    this._setHotbar(3, BLOCK.SANDSTONE);
     this.attackDamage = 7; // diamond sword
+    if (this.mode === 'bridge') {
+      // The Bridge: sword + team wool only, every other slot empty.
+      for (let i = 2; i < 25; i++) this._setHotbar(i, null);
+    } else {
+      this._setHotbar(2, BLOCK.PLANKS);
+      this._setHotbar(3, BLOCK.SANDSTONE);
+      this._buildShop();
+    }
     try { this._selectSlotOpt?.(1); } catch {}
-    if (this.mode === 'bedwars') this._buildShop();
     this._createBots(this._botsArg);
     this._attachKeys();
     this._updateHud(true);
@@ -612,6 +629,7 @@ export class GameModes {
   // ---- combat / death --------------------------------------------------------------
   onAttack() {
     if (!this.active || this.ended || this.eliminated || this.spectator || this.respawnTimer > 0 || this.health <= 0) return false;
+    if (this.mode === 'bridge' && !this.bridgeStarted) return false;
     const pp = this._playerPosVec();
     const eye = pp.clone(); eye.y += 1;
     const fwd = this._forward();
@@ -706,9 +724,9 @@ export class GameModes {
       // Minecraft-style knockback: 8 blocks/s horizontal (10 on a sprint
       // hit), vertical pop 5.5 — applied as decaying KB velocity so ground
       // movement doesn't overwrite it next tick.
-      const power = fromPos && fromPos.sprint ? 10 : 8;
+      const power = fromPos && fromPos.sprint ? 11 : 9;
       if (this.player && typeof this.player.applyKnockback === 'function') {
-        this.player.applyKnockback(dx, dz, power, 5.5);
+        this.player.applyKnockback(dx, dz, power, 4.2);
       } else {
         const vel = this.player && this.player.vel;
         if (vel) {
@@ -828,7 +846,7 @@ export class GameModes {
     const zone = this._portalZone(1 - this.localTeam);
     const p = this._playerPosVec();
     const inside = p.x >= zone.minX - 0.5 && p.x <= zone.maxX + 0.5 &&
-      p.y >= 42 && p.y < 46 &&
+      p.y >= 38 && p.y < 45 &&
       p.z >= zone.minZ - 0.5 && p.z <= zone.maxZ + 0.5;
     if (inside) this.goalTimer += dt; else this.goalTimer = Math.max(0, this.goalTimer - dt);
     if (this.goalTimer >= 0.4) {
@@ -1000,8 +1018,45 @@ export class GameModes {
     if (!Number.isFinite(dt) || dt <= 0) return;
     dt = Math.min(dt, 10);
     this._time += dt;
+    let _bridgeWaiting = false;
     if (this._statusTimer > 0) this._statusTimer = Math.max(0, this._statusTimer - dt);
     if (this._bannerTimer > 0) this._bannerTimer = Math.max(0, this._bannerTimer - dt);
+
+    // The Bridge: hold players at spawn until 2 are playing AND the two
+    // bridge halves have slid together and touch; then a 3s countdown.
+    if (this.mode === 'bridge' && !this.bridgeStarted && !this.ended) {
+      let totalPlayers = 1 + this.bots.length;
+      try {
+        if (this._isConnected() && this.mp && this.mp.players && typeof this.mp.players.size === 'number') {
+          totalPlayers += this.mp.players.size;
+        }
+      } catch {}
+      const connected = (this.eastShift || 0) >= 41;
+      if (totalPlayers >= 2 && connected) {
+        if (this._bridgeCountdown <= 0) this._bridgeCountdown = 3;
+        this._bridgeCountdown -= dt;
+        this._bannerText = `Starting in ${Math.max(1, Math.ceil(this._bridgeCountdown))}...`;
+        this._bannerTimer = 0.3;
+        _bridgeWaiting = true;
+        if (this._bridgeCountdown <= 0) {
+          this.bridgeStarted = true;
+          this._bannerText = 'GO!';
+          this._bannerTimer = 2;
+          try { if (this.player) this.player.fly = false; } catch {}
+          _bridgeWaiting = false;
+        }
+      } else {
+        this._bannerText = !connected ? 'Bridges connecting…' : 'Waiting for opponent… (1/2)';
+        this._bannerTimer = 0.3;
+        _bridgeWaiting = true;
+      }
+      if (_bridgeWaiting) {
+        const sp = this._spawnFor(this.localTeam);
+        this._teleportPlayer(sp.pos, sp.yaw);
+        try { if (this.player) this.player.fly = true; } catch {}
+        this._zeroVel();
+      }
+    }
 
     // Respawn countdown: hover locked at spawn, then respawn.
     if (this.respawnTimer > 0) {
@@ -1016,7 +1071,7 @@ export class GameModes {
       if (pp.y < 38) this.die('void');
     }
 
-    if (!this.ended) {
+    if (!this.ended && !_bridgeWaiting) {
       this._updateGenerators(dt);
       this._bedTimer += dt;
       if (this._bedTimer >= 0.3) { this._bedTimer = 0; this._checkBeds(); }
@@ -1033,7 +1088,7 @@ export class GameModes {
         }
       }
     }
-    this._updateBots(dt);
+    if (!_bridgeWaiting) this._updateBots(dt);
 
     this._hudTimer += dt;
     if (this._hudTimer >= 0.25) { this._hudTimer = 0; this._updateHud(); }
