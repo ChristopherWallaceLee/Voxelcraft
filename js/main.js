@@ -319,7 +319,13 @@ mp.onDisconnect = () => {
   if (started) document.exitPointerLock(); // lockchange handler shows pause menu
 };
 mp.onChat = (name, text) => addChatMessage(name, text, false);
-mp.onRedstate = (m) => { if (redstone && m.kind === 'compMode') redstone.setComparatorMode(m.x, m.y, m.z, m.mode); };
+function applyRedstate(m) {
+  if (!redstone || !m) return;
+  if (m.kind === 'compMode') redstone.setComparatorMode(m.x, m.y, m.z, m.mode);
+  else if (m.kind === 'repDelay') redstone.setRepeaterDelay(m.x, m.y, m.z, m.mode);
+  else if (m.kind === 'dayInv') redstone.setDaylightInverted(m.x, m.y, m.z, !!m.mode);
+}
+mp.onRedstate = (m) => applyRedstate(m);
 
 inventoryUI = new InventoryUI({
   paletteIds: HOTBAR_BLOCKS,
@@ -371,6 +377,15 @@ function useBlock(x, y, z, id) {
   } else if (id >= BLOCK.COMPARATOR_N && id <= BLOCK.COMPARATOR_W) {
     const mode = redstone?.toggleComparatorMode(x, y, z);
     if (mode != null && mp?.connected) mp.sendRedstate(x, y, z, mode);
+  } else if (id >= BLOCK.COMPARATOR_ON_N && id <= BLOCK.COMPARATOR_ON_W) {
+    const mode = redstone?.toggleComparatorMode(x, y, z);
+    if (mode != null && mp?.connected) mp.sendRedstate(x, y, z, mode);
+  } else if (getBlockDef(id)?.name?.startsWith('Redstone Repeater')) {
+    const setting = redstone?.cycleRepeaterDelay(x, y, z);
+    if (setting != null && mp?.connected) mp.sendRedstateKind('repDelay', x, y, z, setting);
+  } else if (id === BLOCK.DAYLIGHT_SENSOR) {
+    const inv = redstone?.toggleDaylightInverted(x, y, z);
+    if (inv != null && mp?.connected) mp.sendRedstateKind('dayInv', x, y, z, inv);
   }
 }
 
@@ -462,7 +477,7 @@ async function connectMultiplayer() {
   applyingRemote = true;
   for (const e of welcome.edits || []) world.setBlock(e.x, e.y, e.z, e.id);
   applyingRemote = false;
-  if (redstone) for (const r of welcome.redstates || []) redstone.setComparatorMode(r.x, r.y, r.z, r.mode);
+  for (const r of welcome.redstates || []) applyRedstate(r);
   for (const c of welcome.chats || []) addChatMessage(c.name, c.text, false);
   mp.adoptPlayers(welcome.players);
   player.spawn();

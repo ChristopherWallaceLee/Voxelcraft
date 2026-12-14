@@ -24,7 +24,7 @@ for (const [idStr, def] of Object.entries(BLOCK_DEFS)) {
   if (def.facingIndex == null) continue;
   const kind = {
     'Redstone Repeater (on)': 'repeater', 'Redstone Repeater': 'repeater',
-    'Redstone Comparator': 'comparator', 'Piston': 'piston',
+    'Redstone Comparator': 'comparator', 'Redstone Comparator (on)': 'comparator', 'Piston': 'piston',
     'Sticky Piston': 'sticky', 'Piston Head': 'head', 'Observer': 'observer',
   }[def.name];
   if (kind) DIR_KIND.set(Number(idStr), { kind, dir: def.facingIndex, def });
@@ -34,6 +34,12 @@ const REPEATER_OFF = new Map();
 for (const [id, info] of DIR_KIND) {
   if (info.kind !== 'repeater') continue;
   (BLOCK_DEFS[id].name.includes('(on)') ? REPEATER_ON : REPEATER_OFF).set(info.dir, id);
+}
+const COMPARATOR_ON = new Map(); // dir -> on-variant id
+const COMPARATOR_OFF = new Map();
+for (const [id, info] of DIR_KIND) {
+  if (info.kind !== 'comparator') continue;
+  (BLOCK_DEFS[id].name.includes('(on)') ? COMPARATOR_ON : COMPARATOR_OFF).set(info.dir, id);
 }
 function headIdFor(dir, sticky) {
   for (const [id, info] of DIR_KIND) {
@@ -47,9 +53,12 @@ const SMALL = new Set([
   BLOCK.BUTTON_WOOD, BLOCK.BUTTON_WOOD_PRESSED,
   BLOCK.PRESSURE_PLATE_STONE, BLOCK.PRESSURE_PLATE_STONE_PRESSED,
   BLOCK.PRESSURE_PLATE_WOOD, BLOCK.PRESSURE_PLATE_WOOD_PRESSED,
-  BLOCK.DAYLIGHT_SENSOR,
 ]);
-const isSmall = (id) => SMALL.has(id) || DIR_KIND.get(id)?.kind === 'repeater' || DIR_KIND.get(id)?.kind === 'comparator';
+// Small attachment blocks that BREAK when a piston pushes into them.
+// (Repeaters/comparators/observers are pushable blocks in Minecraft and
+// move instead; daylight sensors are immovable in Java Edition.)
+const isSmall = (id) => SMALL.has(id);
+const ORTHO = [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]];
 
 export class RedstoneEngine {
   // hooks: setBlock(x,y,z,id) (goes through main's wrapper: records + syncs),
@@ -63,8 +72,9 @@ export class RedstoneEngine {
     this.tracked = new Set();       // "x,y,z" of every redstone-relevant cell
     this.wirePower = new Map();
     this.blockPower = new Map();
-    this.repeaterState = new Map(); // key -> {out:0|1, timer}
-    this.comparatorState = new Map(); // key -> {out:0..15, mode:0|1}
+    this.repeaterState = new Map(); // key -> {out:0|1, timer, delay:1..4}
+    this.comparatorState = new Map(); // key -> {out:0..15, mode:0|1, pending, timer}
+    this.dayState = new Map(); // key -> {inverted:boolean} (daylight sensors)
     this.observerState = new Map(); // key -> {prev, pulse}
     this.buttonTimers = new Map();  // key -> {left, idleId}
     this.tntTimers = new Map();     // key -> ticks left
@@ -95,6 +105,7 @@ export class RedstoneEngine {
       this.tracked.delete(k);
       this.repeaterState.delete(k);
       this.comparatorState.delete(k);
+      this.dayState.delete(k);
       this.observerState.delete(k);
       this.buttonTimers.delete(k);
       this.tntTimers.delete(k);
@@ -109,6 +120,7 @@ export class RedstoneEngine {
     this.blockPower.clear();
     this.repeaterState.clear();
     this.comparatorState.clear();
+    this.dayState.clear();
     this.observerState.clear();
     this.buttonTimers.clear();
     this.tntTimers.clear();
@@ -146,6 +158,30 @@ export class RedstoneEngine {
     this.comparatorState.set(k, st);
   }
 
+  cycleRepeaterDelay(x, y, z) {
+    const k = key(x, y, z);
+    const st = this.repeaterState.get(k) || { out: 0, timer: 0, delay: 1 };
+    st.delay = (st.delay || 1) % 4 + 1;
+    this.repeaterState.set(k, st);
+    return st.delay;
+  }
+  setRepeaterDelay(x, y, z, setting) {
+    const k = key(x, y, z);
+    const st = this.repeaterState.get(k) || { out: 0, timer: 0, delay: 1 };
+    st.delay = Math.min(4, Math.max(1, setting | 0));
+    this.repeaterState.set(k, st);
+  }
+  toggleDaylightInverted(x, y, z) {
+    const k = key(x, y, z);
+    const st = this.dayState.get(k) || { inverted: false };
+    st.inverted = !st.inverted;
+    this.dayState.set(k, st);
+    return st.inverted ? 1 : 0;
+  }
+  setDaylightInverted(x, y, z, inverted) {
+    this.dayState.set(key(x, y, z), { inverted: !!inverted });
+  }
+
   // --- power queries --------------------------------------------------------
   // Level block at (x,y,z) emits INTO the cell (tx,ty,tz) this tick.
   _emitsTo(x, y, z, tx, ty, tz) {
@@ -161,7 +197,7 @@ export class RedstoneEngine {
       case BLOCK.REDSTONE_TORCH:
         return (tx === x && tz === z && ty < y) ? 0 : 15; // not downward
       case BLOCK.DAYLIGHT_SENSOR:
-        return this.getDaySignal();
+        { const s = this.getDaySignal(); return this.dayState.get(key(x, y, z))?.inverted ? 15 - s : s; }
       default: {
         const info = DIR_KIND.get(id);
         if (!info) return 0;
@@ -196,7 +232,7 @@ export class RedstoneEngine {
       case BLOCK.REDSTONE_TORCH:
         return 15;
       case BLOCK.DAYLIGHT_SENSOR:
-        return this.getDaySignal();
+        { const s = this.getDaySignal(); return this.dayState.get(key(x, y, z))?.inverted ? 15 - s : s; }
       default:
         return 0;
     }
@@ -402,22 +438,29 @@ export class RedstoneEngine {
           return !!(st && st.out);
         });
         if (locked) continue;
-        const st = this.repeaterState.get(k) || { out: 0, timer: 0 };
+        const st = this.repeaterState.get(k) || { out: 0, timer: 0, delay: 1 };
         const input = this.receivedPower(x - d[0], y - d[1], z - d[2]) > 0 ? 1 : 0;
         if (input === st.out) st.timer = 0;
-        else if (++st.timer >= 2) {
+        else if (++st.timer >= (st.delay || 1) * 2) {
           st.out = input; st.timer = 0;
           const want = input ? REPEATER_ON.get(info.dir) : REPEATER_OFF.get(info.dir);
           if (want && want !== id) this.setBlock(x, y, z, want);
         }
         this.repeaterState.set(k, st);
       } else if (info.kind === 'comparator') {
-        const st = this.comparatorState.get(k) || { out: 0, mode: 0 };
+        const st = this.comparatorState.get(k) || { out: 0, mode: 0, pending: 0, timer: 0 };
         const back = this.receivedPower(x - d[0], y - d[1], z - d[2]);
         const sideD = [DIRS[(info.dir + 1) % 4], DIRS[(info.dir + 3) % 4]];
         const side = Math.max(this.receivedPower(x + sideD[0][0], y, z + sideD[0][2]), this.receivedPower(x + sideD[1][0], y, z + sideD[1][2]));
-        st.out = st.mode === 1 ? Math.max(back - side, 0) : (back >= side ? back : 0);
+        const target = st.mode === 1 ? Math.max(back - side, 0) : (back >= side ? back : 0);
+        // 1 game-tick output delay (Minecraft comparator)
+        if (target !== st.out) {
+          if (st.pending !== target) { st.pending = target; st.timer = 0; }
+          else if (++st.timer >= 1) { st.out = target; st.timer = 0; }
+        } else { st.pending = target; st.timer = 0; }
         this.comparatorState.set(k, st);
+        const want = st.out > 0 ? COMPARATOR_ON.get(info.dir) : COMPARATOR_OFF.get(info.dir);
+        if (want && want !== id) this.setBlock(x, y, z, want);
       }
     }
 
@@ -427,7 +470,8 @@ export class RedstoneEngine {
       const info = DIR_KIND.get(id);
       if (!info || (info.kind !== 'piston' && info.kind !== 'sticky')) continue;
       const k = key(x, y, z);
-      const powered = this.receivedPower(x, y, z) > 0;
+      // Quasi-connectivity (Java): also powered from directly above.
+      const powered = this.receivedPower(x, y, z) > 0 || this.receivedPower(x, y + 1, z) > 0;
       const extended = this.pistonsExtended.has(k);
       if (powered && !extended) this._extend(x, y, z, info);
       else if (!powered && extended) this._retract(x, y, z, info);
@@ -465,38 +509,100 @@ export class RedstoneEngine {
     }
   }
 
-  _pushable(id, x, y, z) {
-    if (id === BLOCK.AIR || id === BLOCK.WATER) return false;
-    if (id === BLOCK.BEDROCK || id === BLOCK.TNT_PRIMED) return false;
+  // Minecraft push rules (Java): bedrock/obsidian-class blocks, piston
+  // bases/heads and daylight sensors (block entities) cannot be pushed.
+  _pushable(id) {
+    if (!id || id === BLOCK.WATER) return false;
+    if (id === BLOCK.BEDROCK || id === BLOCK.DAYLIGHT_SENSOR || id === BLOCK.TNT_PRIMED) return false;
     const info = DIR_KIND.get(id);
-    if (info && info.kind !== 'head') return false; // pistons/repeaters/etc: not pushable (small ones break instead)
-    if (info && info.kind === 'head') return false;
+    if (info && (info.kind === 'piston' || info.kind === 'sticky' || info.kind === 'head')) return false;
     return true;
+  }
+
+  _captureStates(cells) {
+    // cells: [{x,y,z,dx,dy,dz}] move destinations by (dx,dy,dz)
+    const saved = new Map();
+    for (const c of cells) {
+      const k = key(c.x, c.y, c.z);
+      const st = {};
+      if (this.repeaterState.has(k)) st.rep = this.repeaterState.get(k);
+      if (this.comparatorState.has(k)) st.comp = this.comparatorState.get(k);
+      if (this.dayState.has(k)) st.day = this.dayState.get(k);
+      if (Object.keys(st).length) saved.set(key(c.x + c.dx, c.y + c.dy, c.z + c.dz), st);
+    }
+    return saved;
+  }
+  _restoreStates(saved) {
+    for (const [k, st] of saved) {
+      if (st.rep) this.repeaterState.set(k, st.rep);
+      if (st.comp) this.comparatorState.set(k, st.comp);
+      if (st.day) this.dayState.set(k, st.day);
+    }
+  }
+
+  // Line ahead of the piston + anything stuck to a slime block in it.
+  _collectPushGroup(x, y, z, d) {
+    const cells = [];
+    const seen = new Set();
+    const add = (cx, cy, cz, id) => {
+      const k = key(cx, cy, cz);
+      if (seen.has(k)) return null;
+      seen.add(k);
+      const c = { x: cx, y: cy, z: cz, id };
+      cells.push(c);
+      return c;
+    };
+    let cx = x + d[0], cy = y + d[1], cz = z + d[2];
+    for (let i = 0; i < 12; i++) {
+      const id = this.world.getBlock(cx, cy, cz);
+      if (id === BLOCK.AIR || id === BLOCK.WATER || isSmall(id)) break;
+      if (!this._pushable(id)) return null;
+      add(cx, cy, cz, id);
+      cx += d[0]; cy += d[1]; cz += d[2];
+    }
+    const baseKey = key(x, y, z);
+    const queue = cells.filter((c) => c.id === BLOCK.SLIME_BLOCK);
+    while (queue.length) {
+      const c = queue.shift();
+      for (const nd of ORTHO) {
+        // Slime stickiness is perpendicular to the push direction, and a
+        // horizontally-moving slime does not drag the block below it
+        // (that's what lets slime machines slide along the ground).
+        if (nd[0] === d[0] && nd[1] === d[1] && nd[2] === d[2]) continue;
+        if (nd[0] === -d[0] && nd[1] === -d[1] && nd[2] === -d[2]) continue;
+        if (d[1] === 0 && nd[1] === -1) continue;
+        const nx = c.x + nd[0], ny = c.y + nd[1], nz = c.z + nd[2];
+        const nk = key(nx, ny, nz);
+        if (seen.has(nk) || nk === baseKey) continue;
+        const nid = this.world.getBlock(nx, ny, nz);
+        if (!nid || nid === BLOCK.WATER || isSmall(nid)) continue;
+        if (!this._pushable(nid)) return null;
+        const nc = add(nx, ny, nz, nid);
+        if (nc && nid === BLOCK.SLIME_BLOCK) queue.push(nc);
+        if (cells.length > 12) return null;
+      }
+    }
+    return cells.length > 12 ? null : cells;
   }
 
   _extend(x, y, z, info) {
     const d = DIRS[info.dir];
-    const line = [];
-    let cx = x + d[0], cy = y + d[1], cz = z + d[2];
-    let endOk = false;
-    for (let i = 0; i < 12; i++) {
-      const id = this.world.getBlock(cx, cy, cz);
-      if (id === BLOCK.AIR || isSmall(id)) { endOk = true; break; }
-      if (!this._pushable(id, cx, cy, cz)) return; // blocked: fail, no move
-      line.push([cx, cy, cz, id]);
-      cx += d[0]; cy += d[1]; cz += d[2];
+    const cells = this._collectPushGroup(x, y, z, d);
+    if (!cells) return;
+    const inGroup = new Set(cells.map((c) => key(c.x, c.y, c.z)));
+    for (const c of cells) {
+      const dx = c.x + d[0], dy = c.y + d[1], dz = c.z + d[2];
+      if (inGroup.has(key(dx, dy, dz))) continue;
+      const did = this.world.getBlock(dx, dy, dz);
+      if (did !== BLOCK.AIR && did !== BLOCK.WATER && !isSmall(did)) return;
     }
-    if (!endOk) {
-      const id = this.world.getBlock(cx, cy, cz);
-      if (!(id === BLOCK.AIR || isSmall(id))) return;
-    }
-    // Shift the line one cell forward (furthest first), then place the head.
-    for (let i = line.length - 1; i >= 0; i--) {
-      const [bx, by, bz, bid] = line[i];
-      this.setBlock(bx + d[0], by + d[1], bz + d[2], bid);
-    }
+    const saved = this._captureStates(cells.map((c) => ({ ...c, dx: d[0], dy: d[1], dz: d[2] })));
+    const sorted = [...cells].sort((a, b) =>
+      (b.x * d[0] + b.y * d[1] + b.z * d[2]) - (a.x * d[0] + a.y * d[1] + a.z * d[2]));
+    for (const c of sorted) this.setBlock(c.x + d[0], c.y + d[1], c.z + d[2], c.id);
     this.setBlock(x + d[0], y + d[1], z + d[2], headIdFor(info.dir, info.kind === 'sticky'));
     this.pistonsExtended.add(key(x, y, z));
+    this._restoreStates(saved);
   }
 
   _retract(x, y, z, info) {
@@ -505,15 +611,60 @@ export class RedstoneEngine {
     const headId = headIdFor(info.dir, info.kind === 'sticky');
     this.pistonsExtended.delete(key(x, y, z));
     if (this.world.getBlock(hx, hy, hz) !== headId) return;
-    this.setBlock(hx, hy, hz, BLOCK.AIR);
+
+    // Sticky: pull the block in front of the head (and its slime group).
+    let cells = [];
     if (info.kind === 'sticky') {
-      const px = hx + d[0], py = hy + d[1], pz = hz + d[2];
-      const pid = this.world.getBlock(px, py, pz);
-      if (pid && pid !== BLOCK.AIR && this._pushable(pid, px, py, pz) && !isSmall(pid)) {
-        this.setBlock(hx, hy, hz, pid);
-        this.setBlock(px, py, pz, BLOCK.AIR);
+      const sx = hx + d[0], sy = hy + d[1], sz = hz + d[2];
+      const sid = this.world.getBlock(sx, sy, sz);
+      if (sid && this._pushable(sid) && !isSmall(sid)) {
+        const seen = new Set([key(sx, sy, sz), key(hx, hy, hz), key(x, y, z)]);
+        cells = [{ x: sx, y: sy, z: sz, id: sid }];
+        const queue = [{ x: sx, y: sy, z: sz, id: sid }];
+        let ok = true;
+        while (queue.length && ok) {
+          const c = queue.shift();
+          if (c.id !== BLOCK.SLIME_BLOCK) continue;
+          for (const nd of ORTHO) {
+            if (nd[0] === d[0] && nd[1] === d[1] && nd[2] === d[2]) continue;
+            if (nd[0] === -d[0] && nd[1] === -d[1] && nd[2] === -d[2]) continue;
+            if (d[1] === 0 && nd[1] === -1) continue;
+            const nx = c.x + nd[0], ny = c.y + nd[1], nz = c.z + nd[2];
+            const nk = key(nx, ny, nz);
+            if (seen.has(nk)) continue;
+            const nid = this.world.getBlock(nx, ny, nz);
+            if (!nid || nid === BLOCK.WATER || isSmall(nid)) continue;
+            if (!this._pushable(nid)) { ok = false; break; }
+            seen.add(nk);
+            const nc = { x: nx, y: ny, z: nz, id: nid };
+            cells.push(nc);
+            if (nid === BLOCK.SLIME_BLOCK) queue.push(nc);
+            if (cells.length > 12) { ok = false; break; }
+          }
+        }
+        if (!ok) cells = [];
+        if (cells.length) {
+          const inGroup = new Set(cells.map((c) => key(c.x, c.y, c.z)));
+          cells = cells.filter((c) => {
+            const dx = c.x - d[0], dy = c.y - d[1], dz = c.z - d[2];
+            if (dx === hx && dy === hy && dz === hz) return true;
+            if (inGroup.has(key(dx, dy, dz))) return true;
+            const did = this.world.getBlock(dx, dy, dz);
+            return did === BLOCK.AIR || did === BLOCK.WATER || isSmall(did);
+          });
+          if (!cells.some((c) => c.x === sx && c.y === sy && c.z === sz)) cells = [];
+        }
       }
     }
+    const saved = this._captureStates(cells.map((c) => ({ ...c, dx: -d[0], dy: -d[1], dz: -d[2] })));
+    this.setBlock(hx, hy, hz, BLOCK.AIR);
+    const sorted = [...cells].sort((a, b) =>
+      (a.x * d[0] + a.y * d[1] + a.z * d[2]) - (b.x * d[0] + b.y * d[1] + b.z * d[2]));
+    for (const c of sorted) {
+      this.setBlock(c.x - d[0], c.y - d[1], c.z - d[2], c.id);
+      this.setBlock(c.x, c.y, c.z, BLOCK.AIR);
+    }
+    this._restoreStates(saved);
   }
 
   _explode(cx, cy, cz) {

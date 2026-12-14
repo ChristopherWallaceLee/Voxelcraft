@@ -54,6 +54,10 @@ export const BLOCK = {
   STICKY_PISTON_DOWN: 67,
   PISTON_HEAD_UP: 68,
   PISTON_HEAD_DOWN: 69,
+  COMPARATOR_ON_N: 70,
+  COMPARATOR_ON_E: 71,
+  COMPARATOR_ON_S: 72,
+  COMPARATOR_ON_W: 73,
 };
 
 // Per-block metadata. `tiles` names refer to TILE_NAMES in textures.js.
@@ -205,12 +209,14 @@ rsDef(BLOCK.REDSTONE_WIRE, 'Redstone Wire', all('redstone_wire'), { solid: false
 rsDef(BLOCK.REDSTONE_TORCH, 'Redstone Torch', all('redstone_torch'), { solid: false, transparent: true, replaceable: true });
 rsDef(BLOCK.REDSTONE_TORCH_OFF, 'Redstone Torch (off)', all('redstone_torch_off'), { solid: false, transparent: true, replaceable: true });
 directional([BLOCK.REPEATER_N, BLOCK.REPEATER_E, BLOCK.REPEATER_S, BLOCK.REPEATER_W], 'Redstone Repeater',
-  { top: 'repeater', bottom: 'stone', side: 'stone' }, { solid: false, transparent: true, replaceable: true });
+  { top: 'repeater', bottom: 'stone', side: 'stone' }, { solid: false, transparent: true, replaceable: true, usable: true });
 directional([BLOCK.REPEATER_ON_N, BLOCK.REPEATER_ON_E, BLOCK.REPEATER_ON_S, BLOCK.REPEATER_ON_W], 'Redstone Repeater (on)',
-  { top: 'repeater_on', bottom: 'stone', side: 'stone' }, { solid: false, transparent: true, replaceable: true });
+  { top: 'repeater_on', bottom: 'stone', side: 'stone' }, { solid: false, transparent: true, replaceable: true, usable: true });
 directional([BLOCK.COMPARATOR_N, BLOCK.COMPARATOR_E, BLOCK.COMPARATOR_S, BLOCK.COMPARATOR_W], 'Redstone Comparator',
   { top: 'comparator', bottom: 'stone', side: 'stone' }, { solid: false, transparent: true, replaceable: true, usable: true });
-const pistonTiles = { top: 'piston_side', bottom: 'piston_side', side: 'piston_side', front: 'piston_front' };
+directional([BLOCK.COMPARATOR_ON_N, BLOCK.COMPARATOR_ON_E, BLOCK.COMPARATOR_ON_S, BLOCK.COMPARATOR_ON_W], 'Redstone Comparator (on)',
+  { top: 'comparator_on', bottom: 'stone', side: 'stone' }, { solid: false, transparent: true, replaceable: true, usable: true });
+const pistonTiles = { top: 'piston_side', bottom: 'piston_side', side: 'piston_side', front: 'piston_front', back: 'piston_bottom' };
 directional([BLOCK.PISTON_N, BLOCK.PISTON_E, BLOCK.PISTON_S, BLOCK.PISTON_W, BLOCK.PISTON_UP, BLOCK.PISTON_DOWN], 'Piston', pistonTiles);
 directional([BLOCK.STICKY_PISTON_N, BLOCK.STICKY_PISTON_E, BLOCK.STICKY_PISTON_S, BLOCK.STICKY_PISTON_W, BLOCK.STICKY_PISTON_UP, BLOCK.STICKY_PISTON_DOWN], 'Sticky Piston', pistonTiles);
 directional([BLOCK.PISTON_HEAD_N, BLOCK.PISTON_HEAD_E, BLOCK.PISTON_HEAD_S, BLOCK.PISTON_HEAD_W, BLOCK.PISTON_HEAD_UP, BLOCK.PISTON_HEAD_DOWN], 'Piston Head',
@@ -228,9 +234,9 @@ rsDef(BLOCK.PRESSURE_PLATE_WOOD_PRESSED, 'Wooden Pressure Plate (pressed)', all(
 rsDef(BLOCK.REDSTONE_LAMP, 'Redstone Lamp', all('lamp_off'));
 rsDef(BLOCK.REDSTONE_LAMP_ON, 'Redstone Lamp (on)', all('lamp_on'));
 directional([BLOCK.OBSERVER_N, BLOCK.OBSERVER_E, BLOCK.OBSERVER_S, BLOCK.OBSERVER_W], 'Observer',
-  { top: 'observer_side', bottom: 'observer_side', side: 'observer_side', front: 'observer_front' });
+  { top: 'observer_side', bottom: 'observer_side', side: 'observer_side', front: 'observer_front', back: 'observer_back' });
 rsDef(BLOCK.DAYLIGHT_SENSOR, 'Daylight Sensor',
-  { top: 'daylight_top', bottom: 'planks', side: 'daylight_side' }, { solid: false, transparent: true, replaceable: true });
+  { top: 'daylight_top', bottom: 'planks', side: 'daylight_side' }, { solid: false, transparent: true, replaceable: true, usable: true });
 rsDef(BLOCK.TNT, 'TNT', { top: 'tnt_top', bottom: 'tnt_top', side: 'tnt_side' });
 rsDef(BLOCK.TNT_PRIMED, 'TNT (primed)', { top: 'tnt_top', bottom: 'tnt_top', side: 'tnt_side' });
 rsDef(BLOCK.REDSTONE_BLOCK, 'Block of Redstone', all('redstone_block'));

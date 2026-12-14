@@ -79,8 +79,10 @@ wss.on('connection', (ws) => {
       broadcast(m, ws); // sender echoes locally in its own client
     } else if (msg.t === 'redstate') {
       const { kind, x, y, z, mode } = msg;
-      if (kind !== 'compMode') return;
-      if (![x, y, z].every(Number.isInteger) || (mode !== 0 && mode !== 1)) return;
+      if (!['compMode', 'repDelay', 'dayInv'].includes(kind)) return;
+      if (![x, y, z].every(Number.isInteger)) return;
+      const modeOk = kind === 'repDelay' ? (mode >= 1 && mode <= 4) : (mode === 0 || mode === 1);
+      if (!modeOk) return;
       if (Math.abs(x) > 96 || Math.abs(z) > 96 || y < 0 || y > 47) return;
       const rec = { t: 'redstate', kind, x, y, z, mode };
       redstates.set(`${kind}:${x},${y},${z}`, rec);

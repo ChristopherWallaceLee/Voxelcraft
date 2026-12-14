@@ -199,8 +199,12 @@ export class Multiplayer {
   }
 
   sendRedstate(x, y, z, mode) {
+    this.sendRedstateKind('compMode', x, y, z, mode);
+  }
+
+  sendRedstateKind(kind, x, y, z, mode) {
     if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-    this.ws.send(JSON.stringify({ t: 'redstate', kind: 'compMode', x, y, z, mode }));
+    this.ws.send(JSON.stringify({ t: 'redstate', kind, x, y, z, mode }));
   }
 
   sendEdit(x, y, z, id) {

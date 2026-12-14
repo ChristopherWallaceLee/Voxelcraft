@@ -55,6 +55,9 @@ export const TILE_NAMES = [
   'slime',
   'torch_head',
   'torch_head_off',
+  'piston_bottom',
+  'comparator_on',
+  'observer_back',
 ];
 
 export const ATLAS_COLS = 8;
@@ -520,24 +523,13 @@ const drawRedstoneTorchOff = torchPainter(false);
 
 function repeaterPainter(on) {
   return (px, rng) => {
-    // Stone slab with beveled edge, two torches at the back (input side),
-    // crystal in the middle, redstone dust line at the front (output side).
+    // Smooth stone slab top (the torches themselves are 3D geometry).
+    // Faint torch-base shadows at back/front post spots + front dust line.
     fillNoise(px, rng, ['#8f8f8f', '#868686', '#9a9a9a', '#7d7d7d']);
     rect(px, 0, 0, 15, 0, '#b5b5b5');
     rect(px, 0, 15, 15, 15, '#5f5f5f');
-    const head = on ? '#ff9a2a' : '#8f2418';
-    const headTop = on ? '#ffd76b' : '#6d1a12';
-    for (const cx of [4, 11]) {
-      rect(px, cx - 1, 4, cx + 1, 5, '#6b4a2a');        // torch stick
-      rect(px, cx - 1, 2, cx + 1, 3, head);              // torch head
-      px(cx, 2, headTop);
-    }
-    // Centre crystal (diamond)
-    rect(px, 7, 7, 8, 8, on ? '#ff2a1a' : '#8f2418');
-    px(7, 7, on ? '#ff9a8a' : '#a83a28');
-    rect(px, 6, 8, 6, 8, on ? '#ff2a1a' : '#8f2418');
-    rect(px, 9, 8, 9, 8, on ? '#ff2a1a' : '#8f2418');
-    // Dust line at the front
+    rect(px, 7, 2, 8, 4, '#6a6a6a');                    // back torch base shadow
+    rect(px, 7, 6, 8, 8, on ? '#7d3a2a' : '#6a6a6a');    // front torch base shadow
     rect(px, 3, 12, 12, 13, on ? pick(rng, REDS) : pick(rng, REDS_DIM));
     if (on) rect(px, 7, 12, 8, 13, '#ff5340');
   };
@@ -545,25 +537,36 @@ function repeaterPainter(on) {
 const drawRepeater = repeaterPainter(false);
 const drawRepeaterOn = repeaterPainter(true);
 
-function drawComparator(px, rng) {
-  // Stone slab, single torch at the back-centre, crystal, and the three
-  // torches along the front edge (Minecraft comparator top layout).
-  fillNoise(px, rng, ['#8f8f8f', '#868686', '#9a9a9a', '#7d7d7d']);
-  rect(px, 0, 0, 15, 0, '#b5b5b5');
-  rect(px, 0, 15, 15, 15, '#5f5f5f');
-  // Back-centre torch
-  rect(px, 7, 3, 8, 5, '#ff9a2a');
-  px(7, 3, '#ffd76b'); px(8, 3, '#ffb347');
-  rect(px, 7, 6, 8, 7, '#6b4a2a');
-  // Centre crystal
-  rect(px, 7, 8, 8, 9, '#ff2a1a');
-  px(7, 8, '#ff9a8a');
-  // Three front torches
-  for (const cx of [3, 7, 12]) {
-    rect(px, cx - 1, 12, cx + 1, 14, '#e5101d');
-    px(cx, 12, '#ff9a8a');
-  }
-  rect(px, 3, 10, 12, 10, pick(rng, REDS_DIM));
+function comparatorPainter(on) {
+  return (px, rng) => {
+    // Smooth stone slab top; torches/crystal are 3D geometry above it.
+    fillNoise(px, rng, ['#8f8f8f', '#868686', '#9a9a9a', '#7d7d7d']);
+    rect(px, 0, 0, 15, 0, '#b5b5b5');
+    rect(px, 0, 15, 15, 15, '#5f5f5f');
+    rect(px, 3, 10, 12, 10, on ? '#ff5340' : pick(rng, REDS_DIM)); // dust line
+    rect(px, 7, 2, 8, 4, '#6a6a6a');   // back torch base shadow
+    rect(px, 4, 11, 5, 13, '#6a6a6a'); // front torch base shadows
+    rect(px, 7, 11, 8, 13, '#6a6a6a');
+    rect(px, 12, 11, 13, 13, '#6a6a6a');
+  };
+}
+const drawComparator = comparatorPainter(false);
+const drawComparatorOn = comparatorPainter(true);
+
+function drawPistonBottom(px, rng) {
+  // Back of the piston: planks with a darker arrow pointing along +facing.
+  fillNoise(px, rng, ['#b08a4f', '#a87f47', '#bb9257', '#a37b42']);
+  for (const y of [3, 7, 11]) rect(px, 0, y, 15, y, '#76572f');
+  rect(px, 7, 4, 8, 11, '#6e512b');            // arrow shaft
+  rect(px, 5, 5, 10, 6, '#6e512b');            // arrow head bar
+  rect(px, 0, 0, 15, 0, '#c49c63');
+  rect(px, 0, 15, 15, 15, '#6e512b');
+}
+function drawObserverBack(px, rng) {
+  // Observer output face: dark stone with a single red indicator centre.
+  fillNoise(px, rng, ['#5a5a5a', '#4d4d4d', '#666666', '#555555']);
+  rect(px, 7, 7, 8, 8, '#d90429');
+  px(7, 7, '#ff5340');
 }
 function drawPistonSide(px, rng) {
   // Minecraft-style piston side: vertical wood boards framed by iron bands
@@ -749,6 +752,9 @@ const PAINTERS = {
   repeater: drawRepeater,
   repeater_on: drawRepeaterOn,
   comparator: drawComparator,
+  comparator_on: drawComparatorOn,
+  piston_bottom: drawPistonBottom,
+  observer_back: drawObserverBack,
   piston_side: drawPistonSide,
   piston_front: drawPistonFront,
   piston_head: drawPistonHead,

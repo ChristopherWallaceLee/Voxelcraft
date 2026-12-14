@@ -397,23 +397,45 @@ export class VoxelWorld {
     const allTiles = (tile) => () => tile;
     const slabTiles = (top, side) => (face) => (face.tile === 'top' ? top : side);
 
+    // Rotate points/normals around the block centre so a model authored
+    // facing +Z (south) can be re-aimed along any facing index (0=N..5=D).
+    const rotFacing = (fi, cx, cy, cz) => (p, n) => {
+      const dx = p[0] - cx, dy = p[1] - cy, dz = p[2] - cz;
+      const map = (a, b, c) => {
+        switch (fi) {
+          case 0: return [-a, b, -c];
+          case 1: return [c, b, -a];
+          case 3: return [-c, b, a];
+          case 4: return [a, c, -b];
+          case 5: return [a, -c, b];
+          default: return [a, b, c];
+        }
+      };
+      const o = map(dx, dy, dz);
+      const nn = map(n[0], n[1], n[2]);
+      return [[cx + o[0], cy + o[1], cz + o[2]], nn];
+    };
+
     const leverModel = (on) => (x, y, z) => {
-      emitBox(x, y, z, [0.3125, 0, 0.3125], [0.6875, 0.125, 0.6875], allTiles('cobblestone'));
-      const tr = rotXX(x + 0.5, y + 0.14, z + 0.5, on ? -0.75 : 0.75);
-      emitBox(x, y, z, [0.4375, 0.02, 0.4375], [0.5625, 0.62, 0.5625], allTiles('log_side'), tr);
-      emitBox(x, y, z, [0.4375, 0.62, 0.4375], [0.5625, 0.74, 0.5625], allTiles('redstone_block'), tr);
+      // MC lever: cobble base [5,0,4]-[11,3,12], stick [7,1,7]-[9,11,9]
+      // rotated -45° (off) / +45° (on) around origin [8,1,8].
+      emitBox(x, y, z, [0.3125, 0, 0.25], [0.6875, 0.1875, 0.75], allTiles('cobblestone'));
+      const tr = rotXX(x + 0.5, y + 0.0625, z + 0.5, on ? -0.785 : 0.785);
+      emitBox(x, y, z, [0.4375, 0.0625, 0.4375], [0.5625, 0.6875, 0.5625], allTiles('log_side'), tr);
     };
     const torchModel = (off) => (x, y, z) => {
+      // MC template_redstone_torch: stick [7,0,7]-[9,10,9], head cube
+      // [6.5,7.5,6.5]-[9.5,10.5,9.5].
       emitBox(x, y, z, [0.4375, 0, 0.4375], [0.5625, 0.625, 0.5625], allTiles('log_side'));
-      emitBox(x, y, z, [0.375, 0.625, 0.375], [0.625, 0.9375, 0.625], allTiles(off ? 'torch_head_off' : 'torch_head'));
+      emitBox(x, y, z, [0.40625, 0.46875, 0.40625], [0.59375, 0.65625, 0.59375], allTiles(off ? 'torch_head_off' : 'torch_head'));
     };
     const COMPONENT_MODELS = {
       [BLOCK.LEVER_OFF]: leverModel(false),
       [BLOCK.LEVER_ON]: leverModel(true),
-      [BLOCK.BUTTON_STONE]: (x, y, z) => emitBox(x, y, z, [0.3125, 0, 0.25], [0.6875, 0.125, 0.75], allTiles('stone')),
-      [BLOCK.BUTTON_STONE_PRESSED]: (x, y, z) => emitBox(x, y, z, [0.3125, 0, 0.25], [0.6875, 0.0625, 0.75], allTiles('stone')),
-      [BLOCK.BUTTON_WOOD]: (x, y, z) => emitBox(x, y, z, [0.3125, 0, 0.25], [0.6875, 0.125, 0.75], allTiles('planks')),
-      [BLOCK.BUTTON_WOOD_PRESSED]: (x, y, z) => emitBox(x, y, z, [0.3125, 0, 0.25], [0.6875, 0.0625, 0.75], allTiles('planks')),
+      [BLOCK.BUTTON_STONE]: (x, y, z) => emitBox(x, y, z, [0.3125, 0, 0.375], [0.6875, 0.125, 0.625], allTiles('stone')),
+      [BLOCK.BUTTON_STONE_PRESSED]: (x, y, z) => emitBox(x, y, z, [0.3125, 0, 0.375], [0.6875, 0.0625, 0.625], allTiles('stone')),
+      [BLOCK.BUTTON_WOOD]: (x, y, z) => emitBox(x, y, z, [0.3125, 0, 0.375], [0.6875, 0.125, 0.625], allTiles('planks')),
+      [BLOCK.BUTTON_WOOD_PRESSED]: (x, y, z) => emitBox(x, y, z, [0.3125, 0, 0.375], [0.6875, 0.0625, 0.625], allTiles('planks')),
       [BLOCK.PRESSURE_PLATE_STONE]: (x, y, z) => emitBox(x, y, z, [0.0625, 0, 0.0625], [0.9375, 0.0625, 0.9375], allTiles('stone')),
       [BLOCK.PRESSURE_PLATE_STONE_PRESSED]: (x, y, z) => emitBox(x, y, z, [0.0625, 0, 0.0625], [0.9375, 0.03125, 0.9375], allTiles('stone')),
       [BLOCK.PRESSURE_PLATE_WOOD]: (x, y, z) => emitBox(x, y, z, [0.0625, 0, 0.0625], [0.9375, 0.0625, 0.9375], allTiles('planks')),
@@ -421,13 +443,43 @@ export class VoxelWorld {
       [BLOCK.REDSTONE_WIRE]: (x, y, z) => emitBox(x, y, z, [0, 0, 0], [1, 0.03, 1], allTiles('redstone_wire')),
       [BLOCK.REDSTONE_TORCH]: torchModel(false),
       [BLOCK.REDSTONE_TORCH_OFF]: torchModel(true),
-      [BLOCK.DAYLIGHT_SENSOR]: (x, y, z) => emitBox(x, y, z, [0, 0, 0], [1, 0.5, 1],
+      [BLOCK.DAYLIGHT_SENSOR]: (x, y, z) => emitBox(x, y, z, [0, 0, 0], [1, 0.375, 1],
         (face) => (face.tile === 'top' ? 'daylight_top' : face.tile === 'bottom' ? 'planks' : 'daylight_side')),
     };
+    // Repeater/comparator: 2px stone slab + 3D torch posts, authored facing
+    // +Z (output at +Z) then rotated by facing index (MC model layout).
+    const repeaterModel = (on, fi) => (x, y, z) => {
+      const tr = rotFacing(fi, x + 0.5, y, z + 0.5);
+      emitBox(x, y, z, [0, 0, 0], [1, 0.125, 1], slabTiles(on ? 'repeater_on' : 'repeater', 'stone'), tr);
+      // back torch (input side, always unlit texture in MC models)
+      emitBox(x, y, z, [0.4375, 0.125, 0.125], [0.5625, 0.4375, 0.25], allTiles('torch_head_off'), tr);
+      // front torch (1-tick position; lights when outputting)
+      emitBox(x, y, z, [0.4375, 0.125, 0.375], [0.5625, 0.4375, 0.5], allTiles(on ? 'torch_head' : 'torch_head_off'), tr);
+    };
+    const comparatorModel = (on, fi) => (x, y, z) => {
+      const tr = rotFacing(fi, x + 0.5, y, z + 0.5);
+      emitBox(x, y, z, [0, 0, 0], [1, 0.125, 1], slabTiles(on ? 'comparator_on' : 'comparator', 'stone'), tr);
+      // back torch (shorter, always unlit) + two front torches
+      emitBox(x, y, z, [0.4375, 0.125, 0.125], [0.5625, 0.3125, 0.25], allTiles('torch_head_off'), tr);
+      emitBox(x, y, z, [0.25, 0.125, 0.6875], [0.375, 0.4375, 0.8125], allTiles(on ? 'torch_head' : 'torch_head_off'), tr);
+      emitBox(x, y, z, [0.625, 0.125, 0.6875], [0.75, 0.4375, 0.8125], allTiles(on ? 'torch_head' : 'torch_head_off'), tr);
+      // centre crystal exists only in the powered model
+      if (on) emitBox(x, y, z, [0.40625, 0.28125, 0.46875], [0.59375, 0.46875, 0.65625], allTiles('redstone_block'), tr);
+    };
+    // Piston head: front plate (4px) + arm sticking back into the base cell.
+    const pistonHeadModel = (fi) => (x, y, z) => {
+      const tr = rotFacing(fi, x + 0.5, y + 0.5, z + 0.5);
+      emitBox(x, y, z, [0, 0, 0.75], [1, 1, 1],
+        (face) => (face.dir[2] === 1 ? 'piston_head' : 'piston_side'), tr);
+      emitBox(x, y, z, [0.375, 0.375, -0.25], [0.625, 0.625, 0.75], allTiles('piston_side'), tr);
+    };
     for (const [idStr, def] of Object.entries(BLOCK_DEFS)) {
-      if (def.name === 'Redstone Repeater' || def.name === 'Redstone Repeater (on)' || def.name === 'Redstone Comparator') {
-        const topTile = def.tiles.top;
-        COMPONENT_MODELS[idStr] = (x, y, z) => emitBox(x, y, z, [0, 0, 0], [1, 0.125, 1], slabTiles(topTile, 'stone'));
+      if (def.name === 'Redstone Repeater' || def.name === 'Redstone Repeater (on)') {
+        COMPONENT_MODELS[idStr] = repeaterModel(def.name.includes('(on)'), def.facingIndex);
+      } else if (def.name === 'Redstone Comparator' || def.name === 'Redstone Comparator (on)') {
+        COMPONENT_MODELS[idStr] = comparatorModel(def.name.includes('(on)'), def.facingIndex);
+      } else if (def.name === 'Piston Head') {
+        COMPONENT_MODELS[idStr] = pistonHeadModel(def.facingIndex);
       }
     }
 
@@ -464,6 +516,12 @@ export class VoxelWorld {
               const fd = DIRS[def.facingIndex];
               if (face.dir[0] === fd[0] && face.dir[1] === fd[1] && face.dir[2] === fd[2]) {
                 tileName = def.tiles.front;
+              }
+            }
+            if (def.tiles.back && def.facingIndex != null) {
+              const bd = DIRS[def.facingIndex];
+              if (face.dir[0] === -bd[0] && face.dir[1] === -bd[1] && face.dir[2] === -bd[2]) {
+                tileName = def.tiles.back;
               }
             }
             const uv = tileUV(tileName);
