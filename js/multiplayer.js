@@ -82,16 +82,18 @@ export class Multiplayer {
 
   // Connect (with retries while a sleeping free host spins up) and resolve
   // with the server's welcome message: {id, seed, players, edits}.
-  async connect(url, name, timeoutMs = 75000) {
+  async connect(url, name, timeoutMs = 150000) {
     this.name = name;
     const deadline = Date.now() + timeoutMs;
     let lastErr = null;
     while (Date.now() < deadline) {
       try {
-        return await this._attempt(url, name, Math.min(15000, deadline - Date.now()));
+        // Generous per-attempt window: a sleeping free host holds the
+        // connection while it spins up (~1 min), so don't abort early.
+        return await this._attempt(url, name, Math.min(45000, deadline - Date.now()));
       } catch (e) {
         lastErr = e;
-        await new Promise((r) => setTimeout(r, 2500)); // server may be waking up
+        await new Promise((r) => setTimeout(r, 2000)); // server may be waking up
       }
     }
     throw lastErr || new Error('connect timeout');

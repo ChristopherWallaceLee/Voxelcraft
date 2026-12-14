@@ -434,7 +434,7 @@ $("#play-btn").addEventListener("click", async (e) => {
   const btn = e.currentTarget;
   btn.disabled = true;
   const oldText = btn.textContent;
-  btn.textContent = "Connecting… (a sleeping server takes ~1 min to wake)";
+  btn.textContent = "Connecting… (waking a sleeping server can take ~1 min — keep waiting)";
   try {
     await connectMultiplayer(); // no-op (false) in single-player mode
   } catch (err) {
