@@ -441,12 +441,22 @@ inventoryUI = new InventoryUI({
     inventoryUI.renderHotbarRow();
     flashSelectedLabel(getBlockDef(blockId).name);
   },
+  // Rearranging existing hotbar items (pick up / swap / put back). Allowed
+  // in every mode — it only moves items already in the slots (the palette
+  // itself stays locked outside Normal, see onAssign above).
+  onSetSlot: (slotIdx, blockId) => {
+    if (slotIdx < 0 || slotIdx > 8) return;
+    hotbarBlocks[slotIdx] = blockId;
+    buildHotbar();
+    inventoryUI?.renderHotbarRow();
+  },
   onSelectSlot: (i) => selectSlot(i),
 });
 
 function openInventory() {
   if (!started || inventoryOpen || chatting || !inventoryUI) return;
-  if (currentMode !== "normal") return; // no block menu in BedWars/Bridge
+  // Arena modes may open the inventory too, but only to rearrange items
+  // already in the hotbar — the block palette stays disabled there.
   inventoryOpen = true;
   player.keys.clear();
   document.exitPointerLock?.(); // lockchange handler skips pause while inventory is open
