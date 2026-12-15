@@ -167,6 +167,8 @@ export class Interaction {
     // Mouse state
     this._mouseDown = false;
     this._bowCharging = false;
+    this._eatCharging = false;
+    this._eatStart = 0;
     this._bowStart = 0;
 
     this._onMouseDown = (event) => {
@@ -242,11 +244,16 @@ export class Interaction {
       this._bowStart = performance.now() / 1000;
       return;
     }
-    // Consumable held item (golden apple): eating takes priority over placing.
+    // Consumable held item (golden apple): hold right-click to eat (1.6s in
+    // modes); releasing finishes or cancels. Takes priority over placing.
     {
       const getSelectedBlock = this.opts?.getSelectedBlock;
       const heldId = typeof getSelectedBlock === 'function' ? getSelectedBlock() : (this.opts?.selectedBlock ?? null);
-      if (heldId && typeof this.opts?.onConsumeItem === 'function' && this.opts.onConsumeItem(heldId) === true) return;
+      if (heldId && typeof this.opts?.onConsumeItem === 'function' && this.opts.onConsumeItem(heldId) === true) {
+        this._eatCharging = true;
+        this._eatStart = performance.now() / 1000;
+        return;
+      }
     }
     if (this.current && BLOCK_DEFS[this.current.id]?.usable && typeof this.opts?.onUseBlock === 'function') {
       this.opts.onUseBlock(this.current.x, this.current.y, this.current.z, this.current.id);
@@ -258,6 +265,12 @@ export class Interaction {
   }
 
   _rightRelease() {
+    if (this._eatCharging) {
+      this._eatCharging = false;
+      const chargeSec = Math.max(0, performance.now() / 1000 - (this._eatStart || 0));
+      try { this.opts?.onEatRelease?.(chargeSec); } catch {}
+      return;
+    }
     if (!this._bowCharging) return;
     this._bowCharging = false;
     const chargeSec = Math.max(0, performance.now() / 1000 - (this._bowStart || 0));

@@ -339,7 +339,8 @@ const interaction = new Interaction(world, camera, scene, {
   onAttack: () => gamemodes?.onAttack() ?? false,
   onBowDown: () => gamemodes?.bowDown() ?? false,
   onBowRelease: (chargeSec) => gamemodes?.bowRelease(chargeSec) ?? false,
-  onConsumeItem: (id) => (id === BLOCK.GOLDEN_APPLE ? (gamemodes?.eatGoldenApple() ?? false) : false),
+  onConsumeItem: (id) => (id === BLOCK.GOLDEN_APPLE ? (gamemodes?.eatStart() ?? false) : false),
+  onEatRelease: (chargeSec) => gamemodes?.eatRelease(chargeSec) ?? false,
   getBreakSpeed: () => gamemodes?.breakSpeed?.() ?? 1,
   getSelectedBlock: () => hotbarBlocks[selectedSlot],
   getFacingDir: () => dirFromYaw(player.yaw),
@@ -378,7 +379,8 @@ const vmArrow = new THREE.Mesh(
 );
 vmArrow.position.set(0.22, 0, -0.05); // nocked, pointing forward (-z)
 vmBow.add(vmArrow);
-viewmodel.add(vmSword, vmBow);
+const vmApple = _vmPlane('golden_apple', 0.5);
+viewmodel.add(vmSword, vmBow, vmApple);
 let vmSwingT = 99; // seconds since last sword swing (big = idle)
 document.addEventListener('mousedown', (e) => {
   if (e.button !== 0 || !started || document.pointerLockElement == null) return;
@@ -401,6 +403,19 @@ function updateViewmodel(dt) {
     const bob = Math.sin(performance.now() * 0.0022) * 0.012;
     vmSword.position.set(0.44 - swing * 0.28, -0.42 + swing * 0.3 + bob, -0.75);
     vmSword.rotation.set(-0.25 - swing * 1.3, 0.2, 0.45 + swing * 0.9);
+  }
+  const showApple = showVm && held === BLOCK.GOLDEN_APPLE;
+  vmApple.visible = showApple;
+  if (showApple) {
+    const eating = !!(gamemodes && gamemodes._eatCharging);
+    if (eating) {
+      // Raised toward the mouth and bobbing while eating (1.6s).
+      vmApple.position.set(0.08, -0.3 + Math.sin(performance.now() * 0.02) * 0.015, -0.55);
+      vmApple.rotation.set(-0.2, 0, Math.sin(performance.now() * 0.015) * 0.2);
+    } else {
+      vmApple.position.set(0.44, -0.42, -0.75);
+      vmApple.rotation.set(-0.2, 0.2, 0.3);
+    }
   }
   const showBow = showVm && held === BLOCK.BOW;
   vmBow.visible = showBow;

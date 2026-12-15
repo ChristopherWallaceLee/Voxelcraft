@@ -52,6 +52,7 @@ export class GameModes {
     this._hurtCd = 0;
     this.arrowCount = 1; // start with 1 arrow
     this.absorption = 0; // golden-apple absorb hearts (HP)
+    this._eatCharging = false;
     this._arrowRegen = 0;
     this._bowCharging = false;
     this.arrows = [];
@@ -379,7 +380,7 @@ export class GameModes {
     this.swordLvl = 0; this.pickLvl = 0; this.attackDamage = 2;
     this._attackCd = 0; this._hurtCd = 0;
     this.arrowCount = 1; this._arrowRegen = 0; this._bowCharging = false;
-    this.absorption = 0;
+    this.absorption = 0; this._eatCharging = false;
     // Bridge team size (1 = 1v1, 2 = 2v2, 3 = 3v3); capacity = 2x this.
     const _ts = parseInt(opts.teamSize, 10);
     this.playersPerTeam = this.mode === 'bridge' ? Math.max(1, Math.min(3, Number.isFinite(_ts) && _ts > 0 ? _ts : 1)) : 1;
@@ -453,6 +454,8 @@ export class GameModes {
   stop() {
     this.active = false;
     this._bowCharging = false;
+    this._eatCharging = false;
+    try { if (this.player) this.player.bowSlow = false; } catch {}
     this._cleanupEntities();
     this._detachKeys();
     this.shopOpen = false;
@@ -848,8 +851,34 @@ export class GameModes {
   _heldId() {
     try { return this.getHotbarBlocks ? this.getHotbarBlocks()[this._selectedSlot()] : null; } catch { return null; }
   }
-  // Eat the held golden apple: +2 hearts health and Absorption (up to 4 HP
-  // of absorb hearts, damaged first). Consumes the apple.
+  // Eating takes the proper time: hold right-click for 1.6s (you move at
+  // crouch speed while eating); releasing early cancels and keeps the apple.
+  eatStart() {
+    if (!this.active || this.ended || this.eliminated || this.spectator || this.respawnTimer > 0 || this.health <= 0) return false;
+    if (this._heldId() !== BLOCK.GOLDEN_APPLE) return false;
+    if (this.health >= 20 && (this.absorption || 0) >= 4) return false;
+    this._eatCharging = true;
+    this._eatStartT = performance.now() / 1000;
+    try { if (this.player) this.player.bowSlow = true; } catch {}
+    return true;
+  }
+  eatRelease(chargeSec) {
+    if (!this._eatCharging) return false;
+    this._eatCharging = false;
+    try { if (this.player) this.player.bowSlow = false; } catch {}
+    if ((Number(chargeSec) || 0) < 1.6) return false; // released too early: cancelled
+    return this.eatGoldenApple();
+  }
+  _ensureAppleSlot() {
+    // Both players always carry a golden apple (refilled on respawn).
+    const slot = this.mode === 'bridge' ? 3 : 5;
+    try {
+      const bars = this.getHotbarBlocks ? this.getHotbarBlocks() : [];
+      if (!bars[slot]) this._setHotbar(slot, BLOCK.GOLDEN_APPLE);
+    } catch {}
+  }
+  // Finish eating (called by eatRelease after 1.6s): +2 hearts health and
+  // Absorption (up to 4 HP of absorb hearts, damaged first). Consumes it.
   eatGoldenApple() {
     if (!this.active || this.ended || this.eliminated || this.spectator || this.respawnTimer > 0 || this.health <= 0) return false;
     if (this._heldId() !== BLOCK.GOLDEN_APPLE) return false;
@@ -1081,6 +1110,7 @@ export class GameModes {
     if (!this.active || this.ended || this.eliminated || this.spectator || this.respawnTimer > 0) return false;
     this.health = 0;
     this.absorption = 0;
+    this._eatCharging = false;
     this._bowCharging = false;
     try { if (this.player) this.player.bowSlow = false; } catch {}
     this.goalTimer = 0;
@@ -1108,6 +1138,9 @@ export class GameModes {
   }
   respawnLocal() {
     if (!this.active) return false;
+    this._eatCharging = false;
+    try { if (this.player) this.player.bowSlow = false; } catch {}
+    this._ensureAppleSlot(); // both players always carry a golden apple
     const spawn = this._spawnFor(this.localTeam);
     this._teleportPlayer(spawn.pos, spawn.yaw);
     this.health = 20;

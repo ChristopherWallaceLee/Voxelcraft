@@ -302,8 +302,11 @@ body::after {
 
 #mode-hearts {
     position: fixed;
+    /* right above the LEFT side of the (centered, ~380px wide) hotbar */
     left: 50%;
     transform: translateX(-50%);
+    margin-left: -190px;
+    text-align: left;
     bottom: 66px;
     font-size: 22px;
     letter-spacing: 1px;
