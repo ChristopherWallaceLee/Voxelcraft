@@ -244,7 +244,7 @@ export class GameModes {
   _clearWorld() {
     const w = this.world;
     try {
-      if (w && w.data && typeof w.data.fill === 'function') { w.data.fill(0); w.dirty = true; return; }
+      if (w && w.data && typeof w.data.fill === 'function') { w.data.fill(0); if (typeof w.markAllChunksDirty === 'function') w.markAllChunksDirty(); else w.dirty = true; return; }
     } catch {}
     for (let x = 0; x < WORLD_X; x++) for (let z = 0; z < WORLD_Z; z++)
       for (let y = 0; y < WORLD_Y; y++) this._set(x, y, z, BLOCK.AIR);
@@ -329,34 +329,36 @@ export class GameModes {
     // the front wall — one on the left side, one on the right — leading
     // into the chamber over the pit so you can drop in and touch the portal.
     // A cobblestone line sits on the ground 1 block in front of the entrances.
-    const wallMat = (x, y, z) => {
-      const h = (x * 31 + z * 17 + y * 13) % 5;
-      return h === 0 ? BLOCK.STONE : h === 1 ? BLOCK.GRASS : BLOCK.DIRT;
-    };
-    const buildHill = (hx0, hx1, frontX) => {
+    // Stone ONLY on the hill walls; roof is dirt, cap is grass.
+    const buildHill = (hx0, hx1, frontX, backX) => {
       const hz0 = 74, hz1 = 86;
       for (let x = hx0; x <= hx1; x++) for (let z = hz0; z <= hz1; z++) {
-        this._set(x, 46, z, (x + z) % 4 === 0 ? BLOCK.STONE : BLOCK.DIRT); // roof
+        this._set(x, 46, z, BLOCK.DIRT); // roof
         const edge = (x === hx0 || x === hx1 || z === hz0 || z === hz1);
-        this._set(x, 43, z, edge ? wallMat(x, 43, z) : BLOCK.AIR);
-        this._set(x, 44, z, edge ? wallMat(x, 44, z) : BLOCK.AIR);
-        this._set(x, 45, z, edge ? wallMat(x, 45, z) : BLOCK.AIR);
+        this._set(x, 43, z, edge ? BLOCK.STONE : BLOCK.AIR);
+        this._set(x, 44, z, edge ? BLOCK.STONE : BLOCK.AIR);
+        this._set(x, 45, z, edge ? BLOCK.STONE : BLOCK.AIR);
       }
-      // Grass-and-stone checkerboard cap (the decorated hill top).
       for (let x = hx0 + 1; x <= hx1 - 1; x++) for (let z = hz0 + 1; z <= hz1 - 1; z++)
-        this._set(x, 47, z, (x + z) % 2 === 0 ? BLOCK.GRASS : BLOCK.STONE);
+        this._set(x, 47, z, BLOCK.GRASS); // grassy hill top
       // Doors: left (z77-78) and right (z82-83) openings in the front wall.
       for (const dz of [77, 78, 82, 83]) {
         this._set(frontX, 43, dz, BLOCK.AIR);
         this._set(frontX, 44, dz, BLOCK.AIR);
+      }
+      // Back board: plank panel on the inside of the back wall, behind the
+      // portal pit, spanning the goal mouth (z78-82, two blocks tall).
+      for (let z = 78; z <= 82; z++) {
+        this._set(backX, 44, z, BLOCK.PLANKS);
+        this._set(backX, 45, z, BLOCK.PLANKS);
       }
       // Block-placement line: cobblestone strip on the ground 1 block in
       // front of the entrances, spanning the hill's front width.
       const lineX = frontX === hx1 ? frontX + 1 : frontX - 1;
       for (let z = hz0; z <= hz1; z++) this._set(lineX, 42, z, BLOCK.COBBLESTONE);
     };
-    buildHill(26, 38, 38);                            // west goal hill (front faces bridge, +x)
-    buildHill(122 - shift, 134 - shift, 122 - shift); // east goal hill (front faces bridge, -x)
+    buildHill(26, 38, 38, 26);                            // west goal hill (front faces bridge, +x)
+    buildHill(122 - shift, 134 - shift, 122 - shift, 134 - shift); // east goal hill (front faces bridge, -x)
     // Prebuilt bridge halves on a stone causeway extending 6 blocks below
     // deck level: west half red wool, east half purple wool. The east side
     // slides west until the two halves touch (see _shiftEastIsland).
@@ -1280,7 +1282,12 @@ export class GameModes {
       this._bannerText = `${this._teamName(this.localTeam)} scored! ${this.scores[0]} - ${this.scores[1]}`;
       this._bannerTimer = 2;
       this._resetPositions();
-      if ((this.scores[this.localTeam] || 0) < 5) this._pointCountdown = 5; // 5s reset countdown
+      // Scoring costs you your life: you die in the goal and respawn (1s)
+      // at your spawn like any other death (unless that point won the game).
+      if ((this.scores[this.localTeam] || 0) < 5) {
+        this._pointCountdown = 5; // 5s reset countdown
+        this.die('goal');
+      }
       this._checkWin();
       this._updateHud(true);
     }

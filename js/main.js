@@ -793,13 +793,12 @@ function animate() {
   }
 
   if (world.dirty) {
-    // remove previous mesh
-    if (world.mesh) {
-      scene.remove(world.mesh);
-      if (world.mesh.geometry) world.mesh.geometry.dispose();
+    if (!world.mesh) {
+      world.mesh = world.buildMesh();
+      if (world.mesh) scene.add(world.mesh);
+    } else {
+      world.rebuildChunkMeshes(); // only changed 16x16 chunks (anti-lag)
     }
-    world.mesh = world.buildMesh();
-    if (world.mesh) scene.add(world.mesh);
     world.dirty = false;
   }
 

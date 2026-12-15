@@ -141,6 +141,9 @@ export class VoxelWorld {
   constructor() {
     this.data = new Uint8Array(WORLD_X * WORLD_Y * WORLD_Z);
     this.dirty = true;
+    this._dirtyChunks = new Set(); // "cx,cz" columns needing a mesh rebuild
+    this._chunkMeshes = new Map();
+    this._worldGroup = null;
     this.seed = 1337;
     this.WATER_LEVEL = WATER_LEVEL;
     this.spawn = null;
@@ -175,6 +178,26 @@ export class VoxelWorld {
     const i = this.idx(x, y, z);
     if (this.data[i] === id) return; // no change -> leave dirty untouched
     this.data[i] = id;
+    this.dirty = true;
+    this._markDirtyAt(x, z);
+  }
+
+  // Chunked meshing (16x16 columns): an edit only marks its column (plus
+  // neighbours across a border, whose faces may appear/disappear).
+  _markDirtyAt(x, z) {
+    const cx = Math.floor(x / 16), cz = Math.floor(z / 16);
+    const maxCx = Math.floor((WORLD_X - 1) / 16), maxCz = Math.floor((WORLD_Z - 1) / 16);
+    const put = (a, b) => { if (a >= 0 && a <= maxCx && b >= 0 && b <= maxCz) this._dirtyChunks.add(a + ',' + b); };
+    put(cx, cz);
+    if (x % 16 === 0) put(cx - 1, cz);
+    if (x % 16 === 15) put(cx + 1, cz);
+    if (z % 16 === 0) put(cx, cz - 1);
+    if (z % 16 === 15) put(cx, cz + 1);
+  }
+
+  markAllChunksDirty() {
+    const maxCx = Math.floor((WORLD_X - 1) / 16), maxCz = Math.floor((WORLD_Z - 1) / 16);
+    for (let cx = 0; cx <= maxCx; cx++) for (let cz = 0; cz <= maxCz; cz++) this._dirtyChunks.add(cx + ',' + cz);
     this.dirty = true;
   }
 
@@ -666,9 +689,10 @@ export class VoxelWorld {
     }
 
     this.dirty = true;
+    this.markAllChunksDirty();
   }
 
-  buildMesh() {
+  _buildChunkGeometry(cx, cz) {
     if (!this.material) {
       this.material = new THREE.MeshLambertMaterial({
         map: createAtlasTexture(),
@@ -826,9 +850,10 @@ export class VoxelWorld {
       }
     }
 
+    const x0 = cx * 16, z0 = cz * 16;
     for (let y = 0; y < WORLD_Y; y++) {
-      for (let z = 0; z < WORLD_Z; z++) {
-        for (let x = 0; x < WORLD_X; x++) {
+      for (let z = z0; z < z0 + 16; z++) {
+        for (let x = x0; x < x0 + 16; x++) {
           const id = this.data[this.idx(x, y, z)];
           if (id === BLOCK.AIR) continue;
           const def = BLOCK_DEFS[id];
@@ -911,7 +936,6 @@ export class VoxelWorld {
       }
     }
 
-    this.dirty = false;
     if (indices.length === 0) return null;
 
     const geometry = new THREE.BufferGeometry();
@@ -920,10 +944,52 @@ export class VoxelWorld {
     geometry.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(uvs), 2));
     geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(colors), 3));
     geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(indices), 1));
+    return geometry;
+  }
 
-    const mesh = new THREE.Mesh(geometry, this.material);
+  _chunkMesh(cx, cz) {
+    const geo = this._buildChunkGeometry(cx, cz);
+    if (!geo) return null;
+    const mesh = new THREE.Mesh(geo, this.material);
     mesh.matrixAutoUpdate = false;
     mesh.updateMatrix();
     return mesh;
+  }
+
+  // Build the whole world as a group of per-chunk meshes (16x16 columns).
+  buildMesh() {
+    const group = new THREE.Group();
+    this._chunkMeshes = new Map();
+    const maxCx = Math.floor((WORLD_X - 1) / 16), maxCz = Math.floor((WORLD_Z - 1) / 16);
+    for (let cx = 0; cx <= maxCx; cx++) {
+      for (let cz = 0; cz <= maxCz; cz++) {
+        const mesh = this._chunkMesh(cx, cz);
+        if (mesh) { group.add(mesh); this._chunkMeshes.set(cx + ',' + cz, mesh); }
+      }
+    }
+    this._worldGroup = group;
+    this._dirtyChunks.clear();
+    this.dirty = false;
+    return group;
+  }
+
+  // Rebuild ONLY the chunks changed since the last build (the lag fix:
+  // placing/breaking a block no longer remeshes the entire 160x80x160 world).
+  rebuildChunkMeshes() {
+    if (!this._worldGroup) return this.buildMesh();
+    for (const key of this._dirtyChunks) {
+      const [cx, cz] = key.split(',').map(Number);
+      const old = this._chunkMeshes.get(key);
+      if (old) {
+        this._worldGroup.remove(old);
+        if (old.geometry) old.geometry.dispose();
+        this._chunkMeshes.delete(key);
+      }
+      const mesh = this._chunkMesh(cx, cz);
+      if (mesh) { this._worldGroup.add(mesh); this._chunkMeshes.set(key, mesh); }
+    }
+    this._dirtyChunks.clear();
+    this.dirty = false;
+    return this._worldGroup;
   }
 }
