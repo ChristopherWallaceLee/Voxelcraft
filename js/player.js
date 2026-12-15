@@ -11,7 +11,7 @@ const PITCH_MAX = 1.55;
 // terminal fall -78.4 b/s, jump velocity 0.42 b/tick = 8.4 b/s (peak ~1.25).
 const GRAVITY = 32;
 const MAX_FALL = -78.4;
-const JUMP = 8.4;
+const JUMP = 7.4; // slower jump (with reduced gravity while rising, see below)
 const ACCEL = 8;
 
 export class Player {
@@ -210,12 +210,17 @@ export class Player {
       this.vel.y += (tvy - this.vel.y) * Math.min(1, ACCEL * dt);
     } else {
       // 1.8.9 vertical: Vy_next = (Vy - 0.08) * 0.98 per tick, converted:
-      // gravity 32 b/s^2 with drag k=0.404/s, terminal -78.4 b/s.
+      // gravity 32 b/s^2 with drag k=0.404/s, terminal -78.4 b/s. While
+      // rising from a jump gravity is reduced (slower, floatier arc);
+      // knockback rises use full gravity so KB heights are unchanged.
       if (Math.abs(this.vel.y) < 0.1) this.vel.y = 0; // momentum cutoff
-      this.vel.y += (-GRAVITY - 0.404 * this.vel.y) * dt;
+      const gEff = (this._jumpRising && this.vel.y > 0) ? GRAVITY * 0.7 : GRAVITY;
+      this.vel.y += (-gEff - 0.404 * this.vel.y) * dt;
       this.vel.y = Math.max(MAX_FALL, this.vel.y);
+      if (this.vel.y <= 0) this._jumpRising = false;
       if (space && this.onGround) {
-        this.vel.y = JUMP; // 0.42 blocks/tick
+        this.vel.y = JUMP;
+        this._jumpRising = true;
         if (this.sprinting) {
           // Sprint-jump boost: +0.2 blocks/tick along facing angle (=4 b/s)
           this.vel.x += -sy * 4;
@@ -270,12 +275,16 @@ export class Player {
         if (this.vel[a] > 0) {
           this.pos[a] = min - (a === 'y' ? PLAYER_HEIGHT : PLAYER_HALF) - 0.001;
         } else {
-          if (a === 'y') { this.pos.y = max; this.onGround = true; }
+          if (a === 'y') { this.pos.y = max; this.onGround = true; this._jumpRising = false; }
           else this.pos[a] = max + PLAYER_HALF + 0.001;
         }
         // Only the contact axis stops (no bounce, no grip): the other axes
-        // keep their velocity so you slide freely along walls.
+        // keep their velocity so you slide freely along walls. Knockback
+        // along the contact axis is also cancelled so KB into a wall can't
+        // rebound you back off it next step.
         this.vel[a] = 0;
+        if (a === 'x') { this.kbX = 0; this._lastKbX = 0; }
+        else if (a === 'z') { this.kbZ = 0; this._lastKbZ = 0; }
       }
     }
 

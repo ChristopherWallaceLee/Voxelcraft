@@ -596,10 +596,13 @@ export class Interaction {
     const player = this.opts?.player ?? this.player ?? null;
     let phasePlace = false;
     if (typeof player?.intersectsBlock === 'function' && player.intersectsBlock(tx, ty, tz)) {
-      // Jump-placing below you: allowed for a cell below feet level. It is
-      // registered as a phase block — passed through while rising, solid
+      // Jump-placing below you: allowed only for a below-feet cell while
+      // RISING, and only when its top is within 0.25 below your feet (so
+      // becoming solid on the way down can never pop you out of the block).
+      // Registered as a phase block: passed through while rising, solid
       // once losing elevation, so you only land/jump on it on the way down.
-      if (ty < player.pos.y) phasePlace = true;
+      const rising = player.vel && player.vel.y > 0;
+      if (rising && ty < player.pos.y && (ty + 1) - player.pos.y <= 0.25) phasePlace = true;
       else return false;
     }
 
