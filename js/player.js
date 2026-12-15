@@ -143,19 +143,12 @@ export class Player {
     this.vel.z -= (this._lastKbZ || 0);
     this._lastKbX = 0; this._lastKbZ = 0;
 
-    if (this.fly) {
-      const t = 1 - Math.exp(-14 * dt);
+    if (this.onGround || this.fly) {
+      // Ground (and fly): accelerate toward the target speed with the
+      // previous exponential ramp/friction (reverted from the 1 block/s cap).
+      const t = 1 - Math.exp(-(this.fly ? 14 : 9.5) * dt);
       this.vel.x += (wx * speed - this.vel.x) * t;
       this.vel.z += (wz * speed - this.vel.z) * t;
-    } else if (this.onGround) {
-      // Ground: velocity can only change by 1 block/s per second toward the
-      // target (wish * speed) — a slow, capped acceleration/deceleration.
-      const tvx = wx * speed, tvz = wz * speed;
-      const dvx = tvx - this.vel.x, dvz = tvz - this.vel.z;
-      const dl = Math.hypot(dvx, dvz);
-      const maxD = 1.0 * dt;
-      if (dl <= maxD || dl === 0) { this.vel.x = tvx; this.vel.z = tvz; }
-      else { this.vel.x += (dvx / dl) * maxD; this.vel.z += (dvz / dl) * maxD; }
     } else {
       // Air control: you can only change velocity by 0.1 blocks/s per second.
       // Air friction: below 1 block/s speed is halved per second; at/above
@@ -236,6 +229,7 @@ export class Player {
             }
 
       if (hit) {
+        const velAxis = this.vel[a];
         if (this.vel[a] > 0) {
           this.pos[a] = min - (a === 'y' ? PLAYER_HEIGHT : PLAYER_HALF) - 0.001;
         } else {
@@ -243,6 +237,15 @@ export class Player {
           else this.pos[a] = max + PLAYER_HALF + 0.001;
         }
         this.vel[a] = 0;
+        // No bouncing/sliding off blocks: hitting a wall (or ceiling)
+        // loses ALL momentum — horizontal velocity and knockback cleared.
+        // Landing on the ground only stops vertical velocity.
+        const landed = a === 'y' && velAxis <= 0;
+        if (!landed) {
+          this.vel.x = 0;
+          this.vel.z = 0;
+          this.clearKnockback();
+        }
       }
     }
 
