@@ -383,6 +383,11 @@ document.addEventListener('mousedown', (e) => {
   if (e.button !== 0 || !started || document.pointerLockElement == null) return;
   if (hotbarBlocks[selectedSlot] === BLOCK.SWORD) vmSwingT = 0;
 });
+// Keyboard left click (',') plays the same sword swing animation.
+document.addEventListener('keydown', (e) => {
+  if (!e || e.code !== 'Comma' || e.repeat || !started || document.pointerLockElement == null) return;
+  if (hotbarBlocks[selectedSlot] === BLOCK.SWORD) vmSwingT = 0;
+});
 function updateViewmodel(dt) {
   const held = hotbarBlocks[selectedSlot];
   const spectating = !!(gamemodes && gamemodes.spectator);
