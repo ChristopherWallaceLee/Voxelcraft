@@ -523,7 +523,13 @@ function startCurrentMode(opts = {}) {
 // Connect to the relay, adopt its seed + catch-up edits, spawn in. Resolves
 // true on success, false when no relay URL is configured (single-player).
 async function connectMultiplayer() {
-  const wsUrl = new URLSearchParams(location.search).get("mp") || DEFAULT_WS_URL;
+  const mpParam = new URLSearchParams(location.search).get("mp");
+  const isLocalHost = location.hostname === "localhost" || location.hostname === "127.0.0.1";
+  // On localhost, default to the local relay (node server/server.js on
+  // port 3000) so Play connects multiplayer out of the box; if that relay
+  // isn't running, fall back to single-player instead of hanging.
+  const autoLocal = !mpParam && !DEFAULT_WS_URL && isLocalHost;
+  const wsUrl = mpParam || DEFAULT_WS_URL || (isLocalHost ? "ws://localhost:3000/ws" : "");
   if (!wsUrl) return false;
   const savedName = localStorage.getItem("voxelcraft-name") || "";
   const inputName = $("#player-name")?.value?.trim() || "";
@@ -531,7 +537,29 @@ async function connectMultiplayer() {
   localStorage.setItem("voxelcraft-name", name);
   lastWsUrl = wsUrl;
   lastName = name;
-  const welcome = await mp.connect(wsUrl, name);
+  let welcome = null;
+  let lastErr = null;
+  // Localhost auto-connect: try 3100 FIRST (this project's usual relay,
+  // and the port in our ?mp= test links) — running two relays splits
+  // players across instances where they can't see each other. Falls back
+  // to 3000 (`node server.js` default) if 3100 has no relay.
+  const urlsToTry = autoLocal ? [...new Set(["ws://localhost:3100/ws", wsUrl])] : [wsUrl];
+  for (const url of urlsToTry) {
+    try {
+      welcome = await mp.connect(url, name, autoLocal ? 6000 : undefined);
+      lastWsUrl = url;
+      break;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  if (!welcome) {
+    if (autoLocal) {
+      console.warn("[mp] local relay not running (node server/server.js), continuing single-player:", lastErr);
+      return false;
+    }
+    throw lastErr;
+  }
   pendingArenaShift = welcome.arenaShift || 0;
   seed = String(welcome.seed);
   world.generate(seedToInt(seed));
