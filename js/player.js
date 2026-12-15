@@ -6,7 +6,7 @@ export const PLAYER_HEIGHT = 1.8;
 export const EYE_HEIGHT = 1.62;
 
 const PITCH_MAX = 1.55;
-const GRAVITY = 25.2; // 10% less than before (28)
+const GRAVITY = 20.16; // 20% less than 25.2 (which was 10% less than the original 28)
 const MAX_FALL = -50;
 const JUMP = 9;
 const ACCEL = 8;
@@ -150,9 +150,22 @@ export class Player {
       this.vel.x += (wx * speed - this.vel.x) * t;
       this.vel.z += (wz * speed - this.vel.z) * t;
     } else {
-      const t = 1 - Math.exp(-ACCEL * dt);
-      this.vel.x += (wx * speed - this.vel.x) * t;
-      this.vel.z += (wz * speed - this.vel.z) * t;
+      // Air friction + air acceleration: velocity decays a little each step,
+      // but holding a direction accelerates you in the air (up to 1.5x the
+      // target speed along your wish direction), so sprint-jumping and
+      // strafing can build speed mid-air instead of being capped at walk.
+      const fr = Math.exp(-1.6 * dt);
+      this.vel.x *= fr;
+      this.vel.z *= fr;
+      if (len > 1e-6) {
+        const along = this.vel.x * wx + this.vel.z * wz;
+        const cap = speed * 1.5;
+        if (along < cap) {
+          const add = Math.min(28 * dt, cap - along);
+          this.vel.x += wx * add;
+          this.vel.z += wz * add;
+        }
+      }
     }
 
     // Knockback: separate decaying velocity added on top of movement (so it

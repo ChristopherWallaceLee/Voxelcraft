@@ -708,7 +708,7 @@ export class GameModes {
         bot.pos.z += (dz / distXZ) * 4.2 * dt;
         bot.yaw = Math.atan2(dx, dz);
       }
-      bot.vel.y -= 25.2 * dt; // matches player gravity (-10%)
+      bot.vel.y -= 20.16 * dt; // matches player gravity
       bot.pos.y += bot.vel.y * dt;
       const gy = this._botGroundY(Math.floor(bot.pos.x), Math.floor(bot.pos.z));
       if (gy >= 0) {
@@ -810,9 +810,9 @@ export class GameModes {
       try {
         const dx = bot.pos.x - pp.x, dz = bot.pos.z - pp.z;
         const len = Math.hypot(dx, dz) || 1;
-        const bp = sprinting ? 13 : 9; // walking ~2 blocks back, sprint ~3
+        const bp = sprinting ? 12.6 : 8.6; // walking ~2 blocks back, sprint ~3 (at g=20.16)
         bot.vel.x = (dx / len) * bp; bot.vel.z = (dz / len) * bp;
-        bot.vel.y = sprinting ? 7.1 : 5.9; // ~1.0 / ~0.7 blocks up
+        bot.vel.y = sprinting ? 6.35 : 5.31; // ~1.0 / ~0.7 blocks up at g=20.16
       } catch {}
       if (bot.hp <= 0) this._killBot(bot, 'combat');
       // Sprint bonus is first-hit only: landing a sprint hit consumes sprint
@@ -829,9 +829,10 @@ export class GameModes {
   }
   // ---- bow & arrows --------------------------------------------------------------
   // Start with 1 arrow; after a shot the next arrow arrives 5s later.
-  // Hold RMB with the bow selected to pull (up to 3s full draw): draw time
-  // sets arrow speed (10 -> 32 blocks/s) and damage (1 HP = half a heart at
-  // a tap, up to 4 HP = 2 hearts at full draw). Release RMB to fire.
+  // Hold RMB with the bow selected to pull (1.5s full draw): draw time sets
+  // arrow speed on a back-loaded curve (8 tap -> 60 full) with weak draws
+  // dropping much harder (gravity 14 -> 5), and damage (1 HP = half a heart
+  // at a tap, up to 4 HP = 2 hearts at full draw). Release RMB to fire.
   _heldId() {
     try { return this.getHotbarBlocks ? this.getHotbarBlocks()[this._selectedSlot()] : null; } catch { return null; }
   }
@@ -847,15 +848,18 @@ export class GameModes {
   }
   bowChargeFraction() {
     if (!this._bowCharging) return 0;
-    return Math.max(0, Math.min(1, (performance.now() / 1000 - (this._bowStartT || 0)) / 3));
+    return Math.max(0, Math.min(1, (performance.now() / 1000 - (this._bowStartT || 0)) / 1.5));
   }
   bowRelease(chargeSec) {
     if (!this._bowCharging) return false;
     this._bowCharging = false;
     try { if (this.player) this.player.bowSlow = false; } catch {}
     if (!this.active || this.ended || this.eliminated || this.spectator || this.respawnTimer > 0 || this.health <= 0) return false;
-    const f = Math.max(0, Math.min(1, (Number(chargeSec) || 0) / 3)); // 3s full draw
-    const speed = 15 + (60 - 15) * f; // long range: 15 tap -> 60 full draw
+    const f = Math.max(0, Math.min(1, (Number(chargeSec) || 0) / 1.5)); // 1.5s full draw
+    // Back-loaded power curve: early pull = slow arrow with heavy drop,
+    // rising steeply to the same full-draw top speed (60) as before.
+    const speed = 8 + (60 - 8) * Math.pow(f, 1.6);
+    const grav = 14 + (5 - 14) * f; // tap shots drop hard; full draw = light 5
     const dmg = 1 + (4 - 1) * f; // HP: 1 (half heart) -> 4 (2 hearts)
     const pp = this._playerPosVec();
     const origin = pp.clone();
@@ -866,16 +870,16 @@ export class GameModes {
     this.arrowCount = 0;
     this._arrowRegen = 0;
     const shooterId = this.mp ? this.mp.id : null;
-    this._spawnArrow(origin, vel, dmg, this.localTeam, shooterId, true);
+    this._spawnArrow(origin, vel, dmg, this.localTeam, shooterId, true, grav);
     this._send('arrow', {
       x: origin.x, y: origin.y, z: origin.z,
       vx: vel.x, vy: vel.y, vz: vel.z,
-      dmg, team: this.localTeam, shooterId,
+      dmg, grav, team: this.localTeam, shooterId,
     });
     this._updateHud(true);
     return true;
   }
-  _spawnArrow(origin, vel, dmg, fromTeam, shooterId, isLocal) {
+  _spawnArrow(origin, vel, dmg, fromTeam, shooterId, isLocal, grav) {
     let mesh = null;
     try {
       mesh = new THREE.Group();
@@ -894,6 +898,7 @@ export class GameModes {
       pos: origin.clone(), vel: vel.clone(), dmg: Number(dmg) || 1,
       fromTeam: parseInt(fromTeam, 10) || 0, shooterId: shooterId ?? null,
       mesh, life: 0, local: !!isLocal,
+      grav: Number.isFinite(grav) ? grav : 5,
     });
   }
   _arrowHitsBox(pos, feet) {
@@ -919,7 +924,7 @@ export class GameModes {
       const steps = Math.max(1, Math.ceil((a.vel.length() * dt) / 0.15));
       const sdt = dt / steps;
       for (let s = 0; s < steps && !dead; s++) {
-        a.vel.y -= 5 * sdt; // light arrow gravity so shots travel far
+        a.vel.y -= (a.grav ?? 5) * sdt; // per-arrow gravity (heavy drop on weak draws)
         a.pos.addScaledVector(a.vel, sdt);
         try {
           if (world && typeof world.isSolid === 'function' &&
@@ -1016,14 +1021,14 @@ export class GameModes {
       let dz = pp.z - (fromPos && Number.isFinite(fromPos.z) ? fromPos.z : pp.z);
       const len = Math.hypot(dx, dz);
       if (len > 0.001) { dx /= len; dz /= len; } else { dx = 0; dz = 0; }
-      // Exact knockback: walking hit = 2 blocks back, 0.7 up (power 9,
-      // vy 5.9); sprint first hit = 3 blocks back, 1.0 up (power 13, vy 7.1).
+      // Exact knockback (retuned for gravity 20.16): walking hit = 2 blocks
+      // back, 0.7 up (power 8.6, vy 5.31); sprint = 3 back, 1.0 up (12.6, 6.35).
       // Crits (x1.5 damage in `amount`) use walking knockback. KB decays
       // 4/s in air / 9/s on ground in player.js, giving those distances.
       const sprintKb = fromPos && fromPos.sprint && !fromPos.crit;
       // Arrows pass kbPower/kbVy overrides (gentler than melee knockback).
-      const power = fromPos && Number.isFinite(fromPos.kbPower) ? fromPos.kbPower : (sprintKb ? 13 : 9);
-      const vyv = fromPos && Number.isFinite(fromPos.kbVy) ? fromPos.kbVy : (sprintKb ? 7.1 : 5.9);
+      const power = fromPos && Number.isFinite(fromPos.kbPower) ? fromPos.kbPower : (sprintKb ? 12.6 : 8.6);
+      const vyv = fromPos && Number.isFinite(fromPos.kbVy) ? fromPos.kbVy : (sprintKb ? 6.35 : 5.31);
       if (this.player && typeof this.player.applyKnockback === 'function') {
         this.player.applyKnockback(dx, dz, power, vyv);
       } else {
@@ -1244,7 +1249,7 @@ export class GameModes {
         try {
           const o = new THREE.Vector3(Number(data.x) || 0, Number(data.y) || 0, Number(data.z) || 0);
           const v = new THREE.Vector3(Number(data.vx) || 0, Number(data.vy) || 0, Number(data.vz) || 0);
-          if (v.lengthSq() > 0) this._spawnArrow(o, v, Number(data.dmg) || 1, parseInt(data.team, 10) || 0, data.shooterId ?? null, false);
+          if (v.lengthSq() > 0) this._spawnArrow(o, v, Number(data.dmg) || 1, parseInt(data.team, 10) || 0, data.shooterId ?? null, false, Number(data.grav));
         } catch {}
         break;
       }
