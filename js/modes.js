@@ -50,6 +50,10 @@ export class GameModes {
     this.attackDamage = 2; // sword damage: 1 heart (2 HP)
     this._attackCd = 0;
     this._hurtCd = 0;
+    this.arrowCount = 1; // start with 1 arrow
+    this._arrowRegen = 0;
+    this._bowCharging = false;
+    this.arrows = [];
     this.bedsAlive = [true, true, true, true];
     this.scores = { 0: 0, 1: 0 };
     this.respawnTimer = 0;
@@ -348,6 +352,7 @@ export class GameModes {
     this.currency = { iron: 0, gold: 0, diamond: 0, emerald: 0 };
     this.swordLvl = 0; this.pickLvl = 0; this.attackDamage = 2;
     this._attackCd = 0; this._hurtCd = 0;
+    this.arrowCount = 1; this._arrowRegen = 0; this._bowCharging = false;
     this.bedsAlive = Array.from({ length: this.teamCount }, () => true);
     this.scores = { 0: 0, 1: 0 };
     this.respawnTimer = 0; this.eliminated = false; this.spectator = false;
@@ -392,11 +397,13 @@ export class GameModes {
     this._setHotbar(1, woolId);
     this.attackDamage = 2; // diamond sword = 1 heart of damage
     if (this.mode === 'bridge') {
-      // The Bridge: sword + team wool only, every other slot empty.
+      // The Bridge: sword + team wool + bow, every other slot empty.
       for (let i = 2; i < 9; i++) this._setHotbar(i, null);
+      this._setHotbar(2, BLOCK.BOW);
     } else {
       this._setHotbar(2, BLOCK.PLANKS);
       this._setHotbar(3, BLOCK.SANDSTONE);
+      this._setHotbar(4, BLOCK.BOW);
       this._buildShop();
     }
     try { this._selectSlotOpt?.(1); } catch {}
@@ -408,6 +415,7 @@ export class GameModes {
   }
   stop() {
     this.active = false;
+    this._bowCharging = false;
     this._cleanupEntities();
     this._detachKeys();
     this.shopOpen = false;
@@ -415,7 +423,14 @@ export class GameModes {
     const hud = this._el('mode-hud'); this._hideEl(hud);
     this._hideEl(this._el('mode-banner'));
   }
+  _clearArrows() {
+    if (this.arrows) {
+      for (const a of this.arrows) { try { if (a.mesh && this.scene) this.scene.remove(a.mesh); } catch {} }
+    }
+    this.arrows = [];
+  }
   _cleanupEntities() {
+    this._clearArrows();
     for (const bot of this.bots) { try { if (bot.group && this.scene) this.scene.remove(bot.group); } catch {} }
     for (const p of this.pickups) { try { if (p.mesh && this.scene) this.scene.remove(p.mesh); } catch {} }
     this.bots = [];
@@ -780,6 +795,135 @@ export class GameModes {
     if (sprinting) this._consumeSprint();
     return true;
   }
+  // ---- bow & arrows --------------------------------------------------------------
+  // Start with 1 arrow; after a shot the next arrow arrives 5s later.
+  // Hold RMB with the bow selected to pull (up to 3s full draw): draw time
+  // sets arrow speed (10 -> 32 blocks/s) and damage (1 HP = half a heart at
+  // a tap, up to 4 HP = 2 hearts at full draw). Release RMB to fire.
+  _heldId() {
+    try { return this.getHotbarBlocks ? this.getHotbarBlocks()[this._selectedSlot()] : null; } catch { return null; }
+  }
+  bowDown() {
+    if (!this.active || this.ended || this.eliminated || this.spectator || this.respawnTimer > 0 || this.health <= 0) return false;
+    if (this.mode === 'bridge' && (!this.bridgeStarted || (this._pointCountdown || 0) > 0)) return false;
+    if (this._heldId() !== BLOCK.BOW) return false;
+    if ((this.arrowCount || 0) <= 0) return false;
+    this._bowCharging = true;
+    return true;
+  }
+  bowRelease(chargeSec) {
+    if (!this._bowCharging) return false;
+    this._bowCharging = false;
+    if (!this.active || this.ended || this.eliminated || this.spectator || this.respawnTimer > 0 || this.health <= 0) return false;
+    const f = Math.max(0, Math.min(1, (Number(chargeSec) || 0) / 3)); // 3s full draw
+    const speed = 10 + (32 - 10) * f;
+    const dmg = 1 + (4 - 1) * f; // HP: 1 (half heart) -> 4 (2 hearts)
+    const pp = this._playerPosVec();
+    const origin = pp.clone();
+    origin.y += (this.player && this.player.crouching && !this.player.fly) ? 1.27 : 1.62;
+    const dir = this._forward();
+    origin.addScaledVector(dir, 0.6);
+    const vel = dir.clone().multiplyScalar(speed);
+    this.arrowCount = 0;
+    this._arrowRegen = 0;
+    const shooterId = this.mp ? this.mp.id : null;
+    this._spawnArrow(origin, vel, dmg, this.localTeam, shooterId, true);
+    this._send('arrow', {
+      x: origin.x, y: origin.y, z: origin.z,
+      vx: vel.x, vy: vel.y, vz: vel.z,
+      dmg, team: this.localTeam, shooterId,
+    });
+    this._updateHud(true);
+    return true;
+  }
+  _spawnArrow(origin, vel, dmg, fromTeam, shooterId, isLocal) {
+    let mesh = null;
+    try {
+      mesh = new THREE.Group();
+      const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.55), new THREE.MeshBasicMaterial({ color: 0x8a6a3b }));
+      mesh.add(shaft);
+      const tip = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.22, 6), new THREE.MeshBasicMaterial({ color: 0xd8d8d8 }));
+      tip.rotation.x = Math.PI / 2;
+      tip.position.z = 0.37;
+      mesh.add(tip);
+      mesh.position.copy(origin);
+      mesh.lookAt(origin.clone().add(vel));
+      if (this.scene) this.scene.add(mesh);
+    } catch { mesh = null; }
+    if (!this.arrows) this.arrows = [];
+    this.arrows.push({
+      pos: origin.clone(), vel: vel.clone(), dmg: Number(dmg) || 1,
+      fromTeam: parseInt(fromTeam, 10) || 0, shooterId: shooterId ?? null,
+      mesh, life: 0, local: !!isLocal,
+    });
+  }
+  _arrowHitsBox(pos, feet) {
+    return pos.x > feet.x - 0.38 && pos.x < feet.x + 0.38 &&
+      pos.z > feet.z - 0.38 && pos.z < feet.z + 0.38 &&
+      pos.y >= feet.y - 0.05 && pos.y <= feet.y + 1.85;
+  }
+  _damageBot(bot, a) {
+    bot.hp -= a.dmg;
+    try {
+      const len = Math.hypot(a.vel.x, a.vel.z) || 1;
+      bot.vel.x = (a.vel.x / len) * 5; bot.vel.z = (a.vel.z / len) * 5; bot.vel.y = 3;
+    } catch {}
+    if (bot.hp <= 0) this._killBot(bot, 'arrow');
+  }
+  _updateArrows(dt) {
+    if (!this.arrows || !this.arrows.length) return;
+    const world = this.world;
+    for (let i = this.arrows.length - 1; i >= 0; i--) {
+      const a = this.arrows[i];
+      a.life += dt;
+      let dead = a.life > 6;
+      const steps = Math.max(1, Math.ceil((a.vel.length() * dt) / 0.15));
+      const sdt = dt / steps;
+      for (let s = 0; s < steps && !dead; s++) {
+        a.vel.y -= 12 * sdt; // arrow gravity
+        a.pos.addScaledVector(a.vel, sdt);
+        try {
+          if (world && typeof world.isSolid === 'function' &&
+              world.isSolid(Math.floor(a.pos.x), Math.floor(a.pos.y), Math.floor(a.pos.z))) { dead = true; break; }
+        } catch {}
+        for (const bot of this.bots) {
+          if (bot.team === a.fromTeam || bot.hp <= 0 || bot.respawn > 0) continue;
+          if (this._arrowHitsBox(a.pos, bot.pos)) { this._damageBot(bot, a); dead = true; break; }
+        }
+        if (dead) break;
+        if (!a.local && a.fromTeam !== this.localTeam && !this.spectator && !this.eliminated &&
+            this.health > 0 && this.respawnTimer <= 0) {
+          if (this._arrowHitsBox(a.pos, this._playerPosVec())) {
+            const fp = a.pos.clone();
+            fp.kbPower = 3; fp.kbVy = 2; fp.sprint = false; fp.crit = false;
+            this.applyHit(a.dmg, fp);
+            dead = true; break;
+          }
+        }
+        if (a.local) {
+          for (const rc of this._remoteCandidates()) {
+            if (this._arrowHitsBox(a.pos, rc.pos)) {
+              this._send('hit', {
+                targetId: rc.id, dmg: a.dmg, fromTeam: this.localTeam, sprint: false,
+                arrow: true, kbPower: 3, kbVy: 2,
+                fx: a.pos.x, fy: a.pos.y, fz: a.pos.z,
+              });
+              dead = true; break;
+            }
+          }
+          if (dead) break;
+        }
+      }
+      if (a.mesh) {
+        try { a.mesh.position.copy(a.pos); a.mesh.lookAt(a.pos.clone().add(a.vel)); } catch {}
+      }
+      if (dead) {
+        try { if (a.mesh && this.scene) this.scene.remove(a.mesh); } catch {}
+        this.arrows.splice(i, 1);
+      }
+    }
+  }
+
   _remoteCandidates() {
     const out = [];
     const players = this.mp && this.mp.players;
@@ -838,15 +982,17 @@ export class GameModes {
       // Crits (x1.5 damage in `amount`) use walking knockback. KB decays
       // 4/s in air / 9/s on ground in player.js, giving those distances.
       const sprintKb = fromPos && fromPos.sprint && !fromPos.crit;
-      const power = sprintKb ? 13 : 9;
+      // Arrows pass kbPower/kbVy overrides (gentler than melee knockback).
+      const power = fromPos && Number.isFinite(fromPos.kbPower) ? fromPos.kbPower : (sprintKb ? 13 : 9);
+      const vyv = fromPos && Number.isFinite(fromPos.kbVy) ? fromPos.kbVy : (sprintKb ? 7.1 : 5.9);
       if (this.player && typeof this.player.applyKnockback === 'function') {
-        this.player.applyKnockback(dx, dz, power, sprintKb ? 7.1 : 5.9);
+        this.player.applyKnockback(dx, dz, power, vyv);
       } else {
         const vel = this.player && this.player.vel;
         if (vel) {
           if (typeof vel.x === 'number') vel.x += dx * power;
           if (typeof vel.z === 'number') vel.z += dz * power;
-          vel.y = Math.max(vel.y || 0, sprintKb ? 7.1 : 5.9);
+          vel.y = Math.max(vel.y || 0, vyv);
         }
       }
     } catch {}
@@ -858,6 +1004,7 @@ export class GameModes {
   die(cause = 'unknown') {
     if (!this.active || this.ended || this.eliminated || this.spectator || this.respawnTimer > 0) return false;
     this.health = 0;
+    this._bowCharging = false;
     this.goalTimer = 0;
     this._send('death', { team: this.localTeam, cause });
     this._chat('Game', `You died (${cause})`);
@@ -871,11 +1018,11 @@ export class GameModes {
         try { if (this.player) this.player.fly = true; } catch {}
         this._bannerText = 'Eliminated! Spectating...';
       } else {
-        this.respawnTimer = 5;
+        this.respawnTimer = 1;
         try { if (this.player) this.player.fly = true; } catch {}
       }
     } else {
-      this.respawnTimer = 3;
+      this.respawnTimer = 1;
       try { if (this.player) this.player.fly = true; } catch {}
     }
     this._updateHud(true);
@@ -1053,12 +1200,22 @@ export class GameModes {
         }
         break;
       }
+      case 'arrow': {
+        try {
+          const o = new THREE.Vector3(Number(data.x) || 0, Number(data.y) || 0, Number(data.z) || 0);
+          const v = new THREE.Vector3(Number(data.vx) || 0, Number(data.vy) || 0, Number(data.vz) || 0);
+          if (v.lengthSq() > 0) this._spawnArrow(o, v, Number(data.dmg) || 1, parseInt(data.team, 10) || 0, data.shooterId ?? null, false);
+        } catch {}
+        break;
+      }
       case 'hit': {
         const myId = this.mp ? this.mp.id : undefined;
         if (myId !== undefined && myId !== null && String(data.targetId) === String(myId)) {
           const fp = new THREE.Vector3(data.fx || 0, data.fy || 0, data.fz || 0);
           fp.sprint = !!data.sprint;
           fp.crit = !!data.crit;
+          if (Number.isFinite(data.kbPower)) fp.kbPower = Number(data.kbPower);
+          if (Number.isFinite(data.kbVy)) fp.kbVy = Number(data.kbVy);
           this.applyHit(data.dmg !== undefined ? data.dmg : 2, fp);
         }
         break;
@@ -1102,8 +1259,9 @@ export class GameModes {
     }
     if (currency) {
       try {
-        if (this.mode === 'bridge') currency.textContent = `❤ ${Math.ceil(this.health)}  Score ${this.scores[0] || 0} - ${this.scores[1] || 0}`;
-        else currency.textContent = `⛓ ${this.currency.iron || 0}  🥇 ${this.currency.gold || 0}  💎 ${this.currency.diamond || 0}  💚 ${this.currency.emerald || 0}  ❤ ${Math.ceil(this.health)}  Sword Lv${this.swordLvl} Pick Lv${this.pickLvl}`;
+        const arrowTxt = (this.arrowCount || 0) > 0 ? '🏹×1' : `🏹…${Math.max(0, Math.ceil(5 - (this._arrowRegen || 0)))}s`;
+        if (this.mode === 'bridge') currency.textContent = `❤ ${Math.ceil(this.health)}  Score ${this.scores[0] || 0} - ${this.scores[1] || 0}  ${arrowTxt}`;
+        else currency.textContent = `⛓ ${this.currency.iron || 0}  🥇 ${this.currency.gold || 0}  💎 ${this.currency.diamond || 0}  💚 ${this.currency.emerald || 0}  ❤ ${Math.ceil(this.health)}  Sword Lv${this.swordLvl} Pick Lv${this.pickLvl}  ${arrowTxt}`;
       } catch {}
     }
     const heartsEl = this._el('mode-hearts');
@@ -1122,7 +1280,7 @@ export class GameModes {
       let text = '';
       if (this.ended && this._bannerText) text = this._bannerText;
       else if (this.eliminated) text = 'Eliminated! Spectating...';
-      else if (this.respawnTimer > 0) text = `Respawning in ${Math.ceil(this.respawnTimer)}...`;
+      else if (this.respawnTimer > 0) text = 'Respawning...';
       else if (this._bannerTimer > 0 && this._bannerText) text = this._bannerText;
       try { banner.textContent = text; } catch {}
       if (text) this._showEl(banner); else this._hideEl(banner);
@@ -1140,6 +1298,12 @@ export class GameModes {
     if (this._bannerTimer > 0) this._bannerTimer = Math.max(0, this._bannerTimer - dt);
     this._attackCd = Math.max(0, (this._attackCd || 0) - dt);
     this._hurtCd = Math.max(0, (this._hurtCd || 0) - dt);
+    // Arrow regen: 1 arrow back 5s after the last shot.
+    if ((this.arrowCount || 0) < 1) {
+      this._arrowRegen = (this._arrowRegen || 0) + dt;
+      if (this._arrowRegen >= 5) { this.arrowCount = 1; this._arrowRegen = 0; this._updateHud(true); }
+    }
+    this._updateArrows(dt);
 
     // The Bridge flow: bridges start connected. Players wait inside their
     // glass room above the island; once a second player is in, a 10s
@@ -1225,7 +1389,7 @@ export class GameModes {
       if (this.respawnTimer <= 0) this.respawnLocal();
     } else if (!this.eliminated && !this.spectator && this.health > 0) {
       const pp = this._playerPosVec();
-      if (pp.y < 38) this.die('void');
+      if (pp.y < 35) this.die('void'); // void zone 3 blocks lower than before (was 38)
     }
 
     if (!this.ended && !_bridgeWaiting) {

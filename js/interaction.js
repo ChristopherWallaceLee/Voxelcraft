@@ -166,6 +166,8 @@ export class Interaction {
 
     // Mouse state
     this._mouseDown = false;
+    this._bowCharging = false;
+    this._bowStart = 0;
 
     this._onMouseDown = (event) => {
       if (typeof document === 'undefined' || document.pointerLockElement == null) return;
@@ -174,6 +176,12 @@ export class Interaction {
         this._mouseDown = true;
         this._startBreaking();
       } else if (event.button === 2) {
+        // Bow draw takes priority over placing/using: hold RMB to pull back.
+        if (typeof this.opts?.onBowDown === 'function' && this.opts.onBowDown() === true) {
+          this._bowCharging = true;
+          this._bowStart = performance.now() / 1000;
+          return;
+        }
         if (this.current && BLOCK_DEFS[this.current.id]?.usable && typeof this.opts?.onUseBlock === 'function') {
           this.opts.onUseBlock(this.current.x, this.current.y, this.current.z, this.current.id);
         } else {
@@ -194,6 +202,10 @@ export class Interaction {
       if (event.button === 0) {
         this._mouseDown = false;
         this._cancelBreaking();
+      } else if (event.button === 2 && this._bowCharging) {
+        this._bowCharging = false;
+        const chargeSec = Math.max(0, performance.now() / 1000 - (this._bowStart || 0));
+        try { this.opts?.onBowRelease?.(chargeSec); } catch {}
       }
     };
 

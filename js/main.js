@@ -330,6 +330,8 @@ const interaction = new Interaction(world, camera, scene, {
   onEdit: saveSoon,
   onPick,
   onAttack: () => gamemodes?.onAttack() ?? false,
+  onBowDown: () => gamemodes?.bowDown() ?? false,
+  onBowRelease: (chargeSec) => gamemodes?.bowRelease(chargeSec) ?? false,
   getBreakSpeed: () => gamemodes?.breakSpeed?.() ?? 1,
   getSelectedBlock: () => hotbarBlocks[selectedSlot],
   getFacingDir: () => dirFromYaw(player.yaw),

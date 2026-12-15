@@ -78,6 +78,7 @@ export const TILE_NAMES = [
   'shop',
   'diamond_sword',
   'wool_purple',
+  'bow',
 ];
 
 export const ATLAS_COLS = 8;
@@ -883,6 +884,15 @@ function drawDiamondSword(px, rng) {
   rect(px, 2, 12, 4, 14, '#7a5a32');           // pommel end
 }
 
+function drawBow(px, rng) {
+  // Brown bow limb bulging left, pale string joining the tips, dark grip.
+  const limb = [[4, 1], [3, 2], [2, 4], [1, 6], [1, 9], [2, 11], [3, 13], [4, 14]];
+  for (const [x, y] of limb) { px(x, y, '#7a5230'); px(x + 1, y, '#96683c'); }
+  for (let y = 1; y <= 14; y++) px(6, y, '#e8e8e8'); // string
+  rect(px, 6, 1, 6, 1, '#cfcfcf'); rect(px, 6, 14, 6, 14, '#cfcfcf');
+  rect(px, 1, 7, 2, 8, '#4a3220'); // grip
+}
+
 const PAINTERS = {
   grass_top: drawGrassTop,
   grass_side: drawGrassSide,
@@ -940,6 +950,7 @@ const PAINTERS = {
   wool_yellow: drawWoolYellow,
   wool_white: drawWoolWhite,
   wool_purple: drawWoolPurple,
+  bow: drawBow,
   bed_red: drawBedRed,
   bed_blue: drawBedBlue,
   bed_green: drawBedGreen,
