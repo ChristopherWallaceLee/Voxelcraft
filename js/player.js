@@ -8,7 +8,7 @@ export const EYE_HEIGHT = 1.62;
 const PITCH_MAX = 1.55;
 const GRAVITY = 20.16; // 20% less than 25.2 (which was 10% less than the original 28)
 const MAX_FALL = -50;
-const JUMP = 9;
+const JUMP = 7.1; // peak = 7.1^2/(2*20.16) ≈ 1.25 blocks
 const ACCEL = 8;
 
 export class Player {
@@ -143,28 +143,33 @@ export class Player {
     this.vel.z -= (this._lastKbZ || 0);
     this._lastKbX = 0; this._lastKbZ = 0;
 
-    if (this.onGround || this.fly) {
-      // Accelerate toward the target speed instead of snapping to it, so
-      // walking/sprinting ramps up (and stopping takes a beat) like Minecraft.
-      const t = 1 - Math.exp(-(this.fly ? 14 : 9.5) * dt);
+    if (this.fly) {
+      const t = 1 - Math.exp(-14 * dt);
       this.vel.x += (wx * speed - this.vel.x) * t;
       this.vel.z += (wz * speed - this.vel.z) * t;
+    } else if (this.onGround) {
+      // Ground: velocity can only change by 1 block/s per second toward the
+      // target (wish * speed) — a slow, capped acceleration/deceleration.
+      const tvx = wx * speed, tvz = wz * speed;
+      const dvx = tvx - this.vel.x, dvz = tvz - this.vel.z;
+      const dl = Math.hypot(dvx, dvz);
+      const maxD = 1.0 * dt;
+      if (dl <= maxD || dl === 0) { this.vel.x = tvx; this.vel.z = tvz; }
+      else { this.vel.x += (dvx / dl) * maxD; this.vel.z += (dvz / dl) * maxD; }
     } else {
-      // Air friction + air acceleration: velocity decays a little each step,
-      // but holding a direction accelerates you in the air (up to 1.5x the
-      // target speed along your wish direction), so sprint-jumping and
-      // strafing can build speed mid-air instead of being capped at walk.
-      const fr = Math.exp(-1.6 * dt);
-      this.vel.x *= fr;
-      this.vel.z *= fr;
+      // Air control: you can only change velocity by 0.1 blocks/s per second.
+      // Air friction: below 1 block/s speed is halved per second; at/above
+      // 1 block/s it is reduced by 0.5 blocks/s per second (smooth slowdown).
+      const hs = Math.hypot(this.vel.x, this.vel.z);
+      if (hs > 1e-6) {
+        const ns = hs < 1 ? hs * Math.pow(0.5, dt) : Math.max(0, hs - 0.5 * dt);
+        const sc = ns / hs;
+        this.vel.x *= sc;
+        this.vel.z *= sc;
+      }
       if (len > 1e-6) {
-        const along = this.vel.x * wx + this.vel.z * wz;
-        const cap = speed * 1.5;
-        if (along < cap) {
-          const add = Math.min(28 * dt, cap - along);
-          this.vel.x += wx * add;
-          this.vel.z += wz * add;
-        }
+        this.vel.x += wx * 0.1 * dt;
+        this.vel.z += wz * 0.1 * dt;
       }
     }
 

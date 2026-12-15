@@ -788,15 +788,22 @@ export class GameModes {
       sprinting = Math.hypot(p.vel.x || 0, p.vel.z || 0) > 6.2;
     }
     let best = null, bestDist = Infinity;
+    // Reach starts at your POV (eye) and equals 3 + 0.001 * relative
+    // velocity (closing speed along the aim ray, blocks/s); the ray must
+    // pass through the target's 0.6 x 1.8 hitbox within that distance.
+    const av = this.player && this.player.vel;
+    const aAlong = av ? (av.x * fwd.x + av.z * fwd.z) : 0;
     const consider = (cand) => {
-      // Accurate: the crosshair ray must pass through the character's
-      // 0.6 x 1.8 hitbox (reach 4 blocks from the eye).
-      const t = this._rayHitbox(eye, fwd, cand.pos, 4);
+      const tv = cand.vel;
+      const tAlong = tv ? (tv.x * fwd.x + tv.z * fwd.z) : 0;
+      const closing = Math.max(-100, Math.min(100, aAlong - tAlong));
+      const reach = 3 + 0.001 * closing;
+      const t = this._rayHitbox(eye, fwd, cand.pos, reach);
       if (t !== null && t < bestDist) { best = cand; bestDist = t; }
     };
     for (const bot of this.bots) {
       if (bot.team === this.localTeam || bot.respawn > 0 || bot.hp <= 0) continue;
-      consider({ type: 'bot', bot, pos: bot.pos.clone() });
+      consider({ type: 'bot', bot, pos: bot.pos.clone(), vel: bot.vel ? bot.vel.clone() : null });
     }
     for (const rc of this._remoteCandidates()) consider(rc);
     if (!best) return false;
@@ -1327,6 +1334,31 @@ export class GameModes {
           html += `<span class="heart ${v >= 2 ? 'full' : v === 1 ? 'half' : 'empty'}">♥</span>`;
         }
         heartsEl.innerHTML = html;
+      } catch {}
+    }
+    // Player list: everyone connected, in the queue (waiting room) or in game.
+    const playersEl = this._el('mode-players');
+    if (playersEl) {
+      try {
+        const stageOf = (pos, isMe) => {
+          if (this.mode !== 'bridge') return 'in game';
+          if (isMe) {
+            if (this.spectator) return 'spectating';
+            if (!this.bridgeStarted) return 'in queue';
+            return 'in game';
+          }
+          return pos && pos.y >= 60 ? 'in queue' : 'in game';
+        };
+        const myName = (this.mp && this.mp.name) || 'You';
+        const lines = [`${myName} (you) — ${stageOf(null, true)}`];
+        const entries = this.mp && this.mp.players;
+        if (entries && typeof entries.forEach === 'function') {
+          entries.forEach((e, id) => {
+            const pos = this._entryPos(e);
+            lines.push(`${e.name || 'Player' + id} — ${stageOf(pos, false)}`);
+          });
+        }
+        playersEl.textContent = lines.join('\n');
       } catch {}
     }
     if (banner) {

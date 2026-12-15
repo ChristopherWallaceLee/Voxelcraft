@@ -177,7 +177,7 @@ export class Multiplayer {
     const group = makeAvatar(id, name);
     if (pos) group.position.set(pos.x, pos.y, pos.z);
     this.scene.add(group);
-    this.players.set(id, { group, target: group.position.clone(), yaw: pos?.yaw || 0 });
+    this.players.set(id, { group, target: group.position.clone(), yaw: pos?.yaw || 0, name: name || `Player${id}` });
   }
 
   _removePlayer(id) {
