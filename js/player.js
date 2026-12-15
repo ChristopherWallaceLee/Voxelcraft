@@ -6,11 +6,11 @@ export const PLAYER_HEIGHT = 1.8;
 export const EYE_HEIGHT = 1.62;
 
 const PITCH_MAX = 1.55;
-// Minecraft 1.8.9 vertical physics, converted to per-second units:
-// per tick Vy = (Vy - 0.08) * 0.98  =>  gravity 32 b/s^2, drag k=0.404/s,
-// terminal fall -78.4 b/s, jump velocity 0.42 b/tick = 8.4 b/s (peak ~1.25).
-const GRAVITY = 32;
-const MAX_FALL = -78.4;
+// Minecraft 1.8.9 vertical physics, converted to per-second units, with
+// gravity bumped slightly up (32 -> 36 b/s^2):
+// per tick Vy = (Vy - 0.08) * 0.98  =>  drag k=0.404/s, terminal fall -89 b/s.
+const GRAVITY = 36;
+const MAX_FALL = -89;
 const JUMP = 7.4; // slower jump (with reduced gravity while rising, see below)
 const ACCEL = 8;
 
