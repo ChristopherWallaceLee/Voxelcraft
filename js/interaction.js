@@ -173,22 +173,9 @@ export class Interaction {
       if (typeof document === 'undefined' || document.pointerLockElement == null) return;
       if (!event) return;
       if (event.button === 0) {
-        this._mouseDown = true;
-        this._startBreaking();
+        this._leftPress();
       } else if (event.button === 2) {
-        // Bow draw takes priority over placing/using: hold RMB to pull back.
-        if (typeof this.opts?.onBowDown === 'function' && this.opts.onBowDown() === true) {
-          this._bowCharging = true;
-          this._bowStart = performance.now() / 1000;
-          return;
-        }
-        if (this.current && BLOCK_DEFS[this.current.id]?.usable && typeof this.opts?.onUseBlock === 'function') {
-          this.opts.onUseBlock(this.current.x, this.current.y, this.current.z, this.current.id);
-        } else {
-          const getSelectedBlock = this.opts?.getSelectedBlock;
-          const id = typeof getSelectedBlock === 'function' ? getSelectedBlock() : (this.opts?.selectedBlock ?? null);
-          this.placeBlock(id);
-        }
+        this._rightPress();
       } else if (event.button === 1) {
         if (this.current && typeof this.opts?.onPick === 'function') {
           this.opts.onPick(this.current.id);
@@ -202,10 +189,28 @@ export class Interaction {
       if (event.button === 0) {
         this._mouseDown = false;
         this._cancelBreaking();
-      } else if (event.button === 2 && this._bowCharging) {
-        this._bowCharging = false;
-        const chargeSec = Math.max(0, performance.now() / 1000 - (this._bowStart || 0));
-        try { this.opts?.onBowRelease?.(chargeSec); } catch {}
+      } else if (event.button === 2) {
+        this._rightRelease();
+      }
+    };
+
+    // Keyboard clicking (in addition to the mouse): ',' = left click
+    // (break/attack, hold to keep swinging), '.' = right click
+    // (place/use, hold to draw the bow). Mouse controls keep working.
+    this._onKeyDownClick = (event) => {
+      if (!event || event.repeat) return;
+      if (typeof document !== 'undefined' && document.activeElement?.id === 'chat-input') return;
+      if (typeof document === 'undefined' || document.pointerLockElement == null) return;
+      if (event.code === 'Comma') this._leftPress();
+      else if (event.code === 'Period') this._rightPress();
+    };
+    this._onKeyUpClick = (event) => {
+      if (!event) return;
+      if (event.code === 'Comma') {
+        this._mouseDown = false;
+        this._cancelBreaking();
+      } else if (event.code === 'Period') {
+        this._rightRelease();
       }
     };
 
@@ -220,7 +225,37 @@ export class Interaction {
       document.addEventListener('mousedown', this._onMouseDown);
       document.addEventListener('mouseup', this._onMouseUp);
       document.addEventListener('contextmenu', this._onContextMenu);
+      document.addEventListener('keydown', this._onKeyDownClick);
+      document.addEventListener('keyup', this._onKeyUpClick);
     }
+  }
+
+  _leftPress() {
+    this._mouseDown = true;
+    this._startBreaking();
+  }
+
+  _rightPress() {
+    // Bow draw takes priority over placing/using: hold RMB (or '.') to pull back.
+    if (typeof this.opts?.onBowDown === 'function' && this.opts.onBowDown() === true) {
+      this._bowCharging = true;
+      this._bowStart = performance.now() / 1000;
+      return;
+    }
+    if (this.current && BLOCK_DEFS[this.current.id]?.usable && typeof this.opts?.onUseBlock === 'function') {
+      this.opts.onUseBlock(this.current.x, this.current.y, this.current.z, this.current.id);
+    } else {
+      const getSelectedBlock = this.opts?.getSelectedBlock;
+      const id = typeof getSelectedBlock === 'function' ? getSelectedBlock() : (this.opts?.selectedBlock ?? null);
+      this.placeBlock(id);
+    }
+  }
+
+  _rightRelease() {
+    if (!this._bowCharging) return;
+    this._bowCharging = false;
+    const chargeSec = Math.max(0, performance.now() / 1000 - (this._bowStart || 0));
+    try { this.opts?.onBowRelease?.(chargeSec); } catch {}
   }
 
   _getBlock(x, y, z) {
@@ -617,6 +652,8 @@ export class Interaction {
       document.removeEventListener('mousedown', this._onMouseDown);
       document.removeEventListener('mouseup', this._onMouseUp);
       document.removeEventListener('contextmenu', this._onContextMenu);
+      document.removeEventListener('keydown', this._onKeyDownClick);
+      document.removeEventListener('keyup', this._onKeyUpClick);
     }
     if (this.scene && typeof this.scene.remove === 'function') {
       this.scene.remove(this.highlight);
