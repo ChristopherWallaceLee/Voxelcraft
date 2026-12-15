@@ -79,6 +79,7 @@ export const TILE_NAMES = [
   'diamond_sword',
   'wool_purple',
   'bow',
+  'golden_apple',
 ];
 
 export const ATLAS_COLS = 8;
@@ -893,6 +894,24 @@ function drawBow(px, rng) {
   rect(px, 1, 7, 2, 8, '#4a3220'); // grip
 }
 
+function drawGoldenApple(px, rng) {
+  // Shiny gold apple: round body, highlight, brown stem, green leaf.
+  const body = [
+    [5, 6], [6, 5], [7, 5], [8, 5], [9, 5], [10, 6],
+    [4, 7], [5, 6], [6, 6], [7, 6], [8, 6], [9, 6], [10, 6], [11, 7],
+    [4, 8], [5, 7], [6, 7], [7, 7], [8, 7], [9, 7], [10, 7], [11, 8],
+    [4, 9], [5, 8], [6, 8], [7, 8], [8, 8], [9, 8], [10, 8], [11, 9],
+    [5, 10], [6, 9], [7, 9], [8, 9], [9, 9], [10, 10],
+    [5, 11], [6, 10], [7, 10], [8, 10], [9, 10], [10, 11],
+    [6, 12], [7, 11], [8, 11], [9, 12],
+    [7, 13], [8, 13],
+  ];
+  for (const [x, y] of body) px(x, y, (x + y) % 3 === 0 ? '#e8b81e' : '#f5cd2e');
+  px(6, 7, '#ffe98a'); px(6, 8, '#ffe98a'); px(7, 7, '#fff3b0'); // highlight
+  px(8, 3, '#7a5a32'); px(8, 4, '#7a5a32'); px(8, 5, '#96683c'); // stem
+  px(9, 2, '#3c9a3c'); px(10, 2, '#48a848'); px(10, 3, '#3c9a3c'); px(9, 3, '#2e7d2e'); // leaf
+}
+
 const PAINTERS = {
   grass_top: drawGrassTop,
   grass_side: drawGrassSide,
@@ -951,6 +970,7 @@ const PAINTERS = {
   wool_white: drawWoolWhite,
   wool_purple: drawWoolPurple,
   bow: drawBow,
+  golden_apple: drawGoldenApple,
   bed_red: drawBedRed,
   bed_blue: drawBedBlue,
   bed_green: drawBedGreen,

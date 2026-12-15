@@ -51,6 +51,7 @@ export class GameModes {
     this._attackCd = 0;
     this._hurtCd = 0;
     this.arrowCount = 1; // start with 1 arrow
+    this.absorption = 0; // golden-apple absorb hearts (HP)
     this._arrowRegen = 0;
     this._bowCharging = false;
     this.arrows = [];
@@ -378,6 +379,7 @@ export class GameModes {
     this.swordLvl = 0; this.pickLvl = 0; this.attackDamage = 2;
     this._attackCd = 0; this._hurtCd = 0;
     this.arrowCount = 1; this._arrowRegen = 0; this._bowCharging = false;
+    this.absorption = 0;
     // Bridge team size (1 = 1v1, 2 = 2v2, 3 = 3v3); capacity = 2x this.
     const _ts = parseInt(opts.teamSize, 10);
     this.playersPerTeam = this.mode === 'bridge' ? Math.max(1, Math.min(3, Number.isFinite(_ts) && _ts > 0 ? _ts : 1)) : 1;
@@ -428,10 +430,12 @@ export class GameModes {
       // The Bridge: sword + team wool + bow, every other slot empty.
       for (let i = 2; i < 9; i++) this._setHotbar(i, null);
       this._setHotbar(2, BLOCK.BOW);
+      this._setHotbar(3, BLOCK.GOLDEN_APPLE);
     } else {
       this._setHotbar(2, BLOCK.PLANKS);
       this._setHotbar(3, BLOCK.SANDSTONE);
       this._setHotbar(4, BLOCK.BOW);
+      this._setHotbar(5, BLOCK.GOLDEN_APPLE);
       this._buildShop();
     }
     try { this._selectSlotOpt?.(1); } catch {}
@@ -844,6 +848,19 @@ export class GameModes {
   _heldId() {
     try { return this.getHotbarBlocks ? this.getHotbarBlocks()[this._selectedSlot()] : null; } catch { return null; }
   }
+  // Eat the held golden apple: +2 hearts health and Absorption (up to 4 HP
+  // of absorb hearts, damaged first). Consumes the apple.
+  eatGoldenApple() {
+    if (!this.active || this.ended || this.eliminated || this.spectator || this.respawnTimer > 0 || this.health <= 0) return false;
+    if (this._heldId() !== BLOCK.GOLDEN_APPLE) return false;
+    if (this.health >= 20 && (this.absorption || 0) >= 4) return false;
+    this.health = Math.min(20, this.health + 4);
+    if ((this.absorption || 0) < 4) this.absorption = 4;
+    try { this._setHotbar(this._selectedSlot(), null); } catch {}
+    this._chat('Game', 'You ate a golden apple 🍎 (+2 hearts, absorption)');
+    this._updateHud(true);
+    return true;
+  }
   bowDown() {
     if (!this.active || this.ended || this.eliminated || this.spectator || this.respawnTimer > 0 || this.health <= 0) return false;
     if (this.mode === 'bridge' && (!this.bridgeStarted || (this._pointCountdown || 0) > 0)) return false;
@@ -1022,7 +1039,14 @@ export class GameModes {
     // Hurt immunity (MC: 10 ticks = 0.5s) — prevents KB stacking/juggling.
     if ((this._hurtCd || 0) > 0) return false;
     this._hurtCd = 0.5;
-    this.health = Math.max(0, this.health - amount);
+    // Absorption (golden apple) soaks damage before real health.
+    let remaining = amount;
+    if ((this.absorption || 0) > 0) {
+      const ab = Math.min(this.absorption, remaining);
+      this.absorption -= ab;
+      remaining -= ab;
+    }
+    this.health = Math.max(0, this.health - remaining);
     try {
       const pp = this._playerPosVec();
       let dx = pp.x - (fromPos && Number.isFinite(fromPos.x) ? fromPos.x : pp.x);
@@ -1056,6 +1080,7 @@ export class GameModes {
   die(cause = 'unknown') {
     if (!this.active || this.ended || this.eliminated || this.spectator || this.respawnTimer > 0) return false;
     this.health = 0;
+    this.absorption = 0;
     this._bowCharging = false;
     try { if (this.player) this.player.bowSlow = false; } catch {}
     this.goalTimer = 0;
@@ -1157,13 +1182,25 @@ export class GameModes {
   }
   _updateBridgeGoal(dt) {
     if (this.mode !== 'bridge' || this.ended || this.eliminated || this.respawnTimer > 0 || this.health <= 0) return;
-    const zone = this._portalZone(1 - this.localTeam);
+    // You must actually TOUCH a portal block in the enemy pit (the portal
+    // floor cells) — merely being in the pit area scores nothing.
+    const defTeam = 1 - this.localTeam;
+    const pitX0 = defTeam === 1 ? 126 - (this.eastShift || 0) : 32;
     const p = this._playerPosVec();
-    const inside = p.x >= zone.minX - 0.5 && p.x <= zone.maxX + 0.5 &&
-      p.y >= 38 && p.y < 45 &&
-      p.z >= zone.minZ - 0.5 && p.z <= zone.maxZ + 0.5;
-    if (inside) this.goalTimer += dt; else this.goalTimer = Math.max(0, this.goalTimer - dt);
-    if (this.goalTimer >= 0.4) {
+    let touching = false;
+    try {
+      outer:
+      for (let x = pitX0; x <= pitX0 + 2; x++) {
+        for (let z = 79; z <= 81; z++) {
+          if (this.world.getBlock(x, 40, z) !== BLOCK.PORTAL) continue;
+          const eps = 0.01;
+          if (p.x + 0.3 + eps > x && p.x - 0.3 - eps < x + 1 &&
+              p.z + 0.3 + eps > z && p.z - 0.3 - eps < z + 1 &&
+              p.y < 41 + eps && p.y + 1.8 > 40 - eps) { touching = true; break outer; }
+        }
+      }
+    } catch {}
+    if (touching) {
       this.goalTimer = 0;
       this.scores[this.localTeam] = (this.scores[this.localTeam] || 0) + 1;
       this._send('goal', { team: this.localTeam });
@@ -1328,11 +1365,14 @@ export class GameModes {
     const heartsEl = this._el('mode-hearts');
     if (heartsEl) {
       try {
-        const hp = Math.max(0, Math.min(20, Math.ceil(this.health)));
+        const hpOnly = Math.max(0, Math.ceil(this.health || 0));
+        const hp = Math.max(0, Math.min(20, Math.ceil((this.health || 0) + (this.absorption || 0))));
         let html = '';
         for (let i = 0; i < 10; i++) {
           const v = hp - i * 2;
-          html += `<span class="heart ${v >= 2 ? 'full' : v === 1 ? 'half' : 'empty'}">♥</span>`;
+          const absorbOnly = i * 2 >= hpOnly;
+          const cls = absorbOnly && v >= 1 ? 'absorb' : v >= 2 ? 'full' : v === 1 ? 'half' : 'empty';
+          html += `<span class="heart ${cls}">♥</span>`;
         }
         heartsEl.innerHTML = html;
       } catch {}

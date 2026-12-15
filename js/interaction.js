@@ -242,6 +242,12 @@ export class Interaction {
       this._bowStart = performance.now() / 1000;
       return;
     }
+    // Consumable held item (golden apple): eating takes priority over placing.
+    {
+      const getSelectedBlock = this.opts?.getSelectedBlock;
+      const heldId = typeof getSelectedBlock === 'function' ? getSelectedBlock() : (this.opts?.selectedBlock ?? null);
+      if (heldId && typeof this.opts?.onConsumeItem === 'function' && this.opts.onConsumeItem(heldId) === true) return;
+    }
     if (this.current && BLOCK_DEFS[this.current.id]?.usable && typeof this.opts?.onUseBlock === 'function') {
       this.opts.onUseBlock(this.current.x, this.current.y, this.current.z, this.current.id);
     } else {

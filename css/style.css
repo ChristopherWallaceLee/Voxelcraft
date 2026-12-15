@@ -328,6 +328,10 @@ body::after {
     color: transparent;
 }
 
+#mode-hearts .heart.absorb {
+    color: #f7e26b;
+}
+
 #mode-hearts .heart.empty {
     color: #3a3a3a;
 }
