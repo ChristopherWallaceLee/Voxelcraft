@@ -170,12 +170,36 @@ export class GameModes {
   }
   _spawnFor(team) {
     if (this.mode === 'bridge') {
-      if (team === 1) return { pos: new THREE.Vector3(117.5 - (this.eastShift || 0), 44, 80.5), yaw: Math.PI / 2 };
-      return { pos: new THREE.Vector3(42.5, 44, 80.5), yaw: -Math.PI / 2 };
+      // Spread teammates (2v2/3v3) along the island edge by player index.
+      let slot = 0;
+      try {
+        const id = parseInt(this.mp && this.mp.id, 10);
+        if (Number.isFinite(id)) slot = Math.max(0, Math.min(2, Math.floor((id - 1) / (this.teamCount || 2))));
+      } catch {}
+      const zo = (slot - 1) * 0.9;
+      if (team === 1) return { pos: new THREE.Vector3(117.5 - (this.eastShift || 0), 44, 80.5 + zo), yaw: Math.PI / 2 };
+      return { pos: new THREE.Vector3(42.5, 44, 80.5 + zo), yaw: -Math.PI / 2 };
     }
     const t = BEDWARS_TEAMS[team] || BEDWARS_TEAMS[0];
     const dx = CX - t.ix, dz = CZ - t.iz;
     return { pos: new THREE.Vector3(t.ix + 0.5, 44, t.iz + 0.5), yaw: Math.atan2(-dx, -dz) };
+  }
+  // Send everyone to spectating the Bridge game they were in (triggered
+  // when more players join than the match capacity, e.g. a third person
+  // joining a 1v1). Remote clients apply this via the 'spectate-all' event.
+  _forceSpectate() {
+    if (this.mode !== 'bridge' || this.spectator) return;
+    this.spectator = true;
+    this._bridgePhase = 'spectate';
+    this._bowCharging = false;
+    try {
+      if (this.player) { this.player.bowSlow = false; this.player.fly = true; }
+    } catch {}
+    const pp = this._playerRawPos();
+    if (!pp || pp.y < 60) this._teleportPlayer(new THREE.Vector3(80.5, 78, 80.5), 0);
+    this._bannerText = 'Spectating — match stopped (too many players)';
+    this._bannerTimer = 3;
+    this._updateHud(true);
   }
   _waitingRoomFor(team) {
     const r = this._waitingRooms && this._waitingRooms[team];
@@ -353,15 +377,18 @@ export class GameModes {
     this.swordLvl = 0; this.pickLvl = 0; this.attackDamage = 2;
     this._attackCd = 0; this._hurtCd = 0;
     this.arrowCount = 1; this._arrowRegen = 0; this._bowCharging = false;
+    // Bridge team size (1 = 1v1, 2 = 2v2, 3 = 3v3); capacity = 2x this.
+    const _ts = parseInt(opts.teamSize, 10);
+    this.playersPerTeam = this.mode === 'bridge' ? Math.max(1, Math.min(3, Number.isFinite(_ts) && _ts > 0 ? _ts : 1)) : 1;
     this.bedsAlive = Array.from({ length: this.teamCount }, () => true);
     this.scores = { 0: 0, 1: 0 };
     this.respawnTimer = 0; this.eliminated = false; this.spectator = false;
-    // Late joiner (both Bridge slots already taken by connected players):
+    // Late joiner (all Bridge slots already taken by connected players):
     // spectate instead of playing.
     if (this.mode === 'bridge' && this._isConnected() && !this._botsArg) {
       let others = 0;
       try { if (this.mp.players && typeof this.mp.players.size === 'number') others = this.mp.players.size; } catch {}
-      if (others >= 2) { this.spectator = true; this.bridgePhaseLate = true; }
+      if (others >= 2 * (this.playersPerTeam || 1)) { this.spectator = true; this.bridgePhaseLate = true; }
     }
     // Bridge halves start already connected (east side pre-shifted into place).
     this.eastShift = this.mode === 'bridge' ? 41 : Math.max(0, Math.min(41, parseInt(opts.initialShift, 10) || 0));
@@ -410,7 +437,12 @@ export class GameModes {
     this._createBots(this._botsArg);
     this._attachKeys();
     this._updateHud(true);
-    if (this._isConnected() && !opts.silent) this._send('reset', {});
+    if (this._isConnected() && !opts.silent) {
+      // Over-capacity joiner: everyone in the game spectates it (see
+      // _forceSpectate). Sent before reset so banners land first.
+      if (this.mode === 'bridge' && this.spectator) this._send('spectate-all', { teamSize: this.playersPerTeam });
+      this._send('reset', { teamSize: this.playersPerTeam });
+    }
     return this.mode;
   }
   stop() {
@@ -809,14 +841,21 @@ export class GameModes {
     if (this._heldId() !== BLOCK.BOW) return false;
     if ((this.arrowCount || 0) <= 0) return false;
     this._bowCharging = true;
+    this._bowStartT = performance.now() / 1000;
+    try { if (this.player) this.player.bowSlow = true; } catch {} // charging = crouch speed
     return true;
+  }
+  bowChargeFraction() {
+    if (!this._bowCharging) return 0;
+    return Math.max(0, Math.min(1, (performance.now() / 1000 - (this._bowStartT || 0)) / 3));
   }
   bowRelease(chargeSec) {
     if (!this._bowCharging) return false;
     this._bowCharging = false;
+    try { if (this.player) this.player.bowSlow = false; } catch {}
     if (!this.active || this.ended || this.eliminated || this.spectator || this.respawnTimer > 0 || this.health <= 0) return false;
     const f = Math.max(0, Math.min(1, (Number(chargeSec) || 0) / 3)); // 3s full draw
-    const speed = 10 + (32 - 10) * f;
+    const speed = 15 + (60 - 15) * f; // long range: 15 tap -> 60 full draw
     const dmg = 1 + (4 - 1) * f; // HP: 1 (half heart) -> 4 (2 hearts)
     const pp = this._playerPosVec();
     const origin = pp.clone();
@@ -876,11 +915,11 @@ export class GameModes {
     for (let i = this.arrows.length - 1; i >= 0; i--) {
       const a = this.arrows[i];
       a.life += dt;
-      let dead = a.life > 6;
+      let dead = a.life > 8;
       const steps = Math.max(1, Math.ceil((a.vel.length() * dt) / 0.15));
       const sdt = dt / steps;
       for (let s = 0; s < steps && !dead; s++) {
-        a.vel.y -= 12 * sdt; // arrow gravity
+        a.vel.y -= 5 * sdt; // light arrow gravity so shots travel far
         a.pos.addScaledVector(a.vel, sdt);
         try {
           if (world && typeof world.isSolid === 'function' &&
@@ -1005,6 +1044,7 @@ export class GameModes {
     if (!this.active || this.ended || this.eliminated || this.spectator || this.respawnTimer > 0) return false;
     this.health = 0;
     this._bowCharging = false;
+    try { if (this.player) this.player.bowSlow = false; } catch {}
     this.goalTimer = 0;
     this._send('death', { team: this.localTeam, cause });
     this._chat('Game', `You died (${cause})`);
@@ -1229,8 +1269,16 @@ export class GameModes {
         if (this.mode === 'bridge') this._shiftEastIsland();
         break;
       }
+      case 'spectate-all': {
+        if (this.mode === 'bridge') {
+          const ts = parseInt(data.teamSize, 10);
+          if (Number.isFinite(ts) && ts >= 1 && ts <= 3) this.playersPerTeam = ts;
+          this._forceSpectate();
+        }
+        break;
+      }
       case 'reset': {
-        if (this.mode) this.start(this.mode, { bots: this._botsArg, silent: true });
+        if (this.mode) this.start(this.mode, { bots: this._botsArg, silent: true, teamSize: data.teamSize });
         break;
       }
       default: break;
@@ -1311,6 +1359,16 @@ export class GameModes {
     // After each point there's a 5s reset countdown at the spawns.
     // Late joiners fly-spectate instead.
     if (this.mode === 'bridge' && !this.ended) {
+      // Over-capacity joins mid-match (e.g. a third person in a 1v1): send
+      // everyone spectating the game they were in.
+      if (!this.spectator && this.bridgeStarted && !this._botsArg && this._isConnected()) {
+        let othersNow = 0;
+        try { if (this.mp.players && typeof this.mp.players.size === 'number') othersNow = this.mp.players.size; } catch {}
+        if (othersNow >= 2 * (this.playersPerTeam || 1)) {
+          this._forceSpectate();
+          this._send('spectate-all', { teamSize: this.playersPerTeam });
+        }
+      }
       if (this._bridgePhase === 'spectate' || this.spectator) {
         this._bannerText = 'Spectating — match already in progress';
         this._bannerTimer = 0.3;
@@ -1323,12 +1381,15 @@ export class GameModes {
             totalPlayers += this.mp.players.size;
           }
         } catch {}
+        // Match starts when enough players are in: full capacity for
+        // 2v2/3v3 (bots count as filled slots in practice mode).
+        const requiredPlayers = this._botsArg ? 2 : 2 * (this.playersPerTeam || 1);
         if (this._bridgePhase !== 'countdown') {
-          if (totalPlayers >= 2) {
+          if (totalPlayers >= requiredPlayers) {
             this._bridgePhase = 'countdown';
             this._bridgeCountdown = 10;
           } else {
-            this._bannerText = 'Waiting for opponent… (1/2)';
+            this._bannerText = `Waiting for players… (${totalPlayers}/${requiredPlayers})`;
             this._bannerTimer = 0.3;
           }
         }

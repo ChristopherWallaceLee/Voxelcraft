@@ -23,6 +23,7 @@ export class Player {
     this.pitch = -0.1;
     this.fly = false;
     this.sprintOn = false; // toggled with F
+    this.bowSlow = false; // set by GameModes while drawing the bow
     this.sprinting = false; // effective sprint this step (forward + toggle)
     this.crouching = false; // Shift held
     this.onGround = false;
@@ -124,12 +125,14 @@ export class Player {
     const grounded = this.onGround;
     this.crouching = shift && !this.fly;
     // Sprint only while actually moving forward (MC rule); F toggles it.
-    this.sprinting = !!(this.sprintOn && this.keys.has('KeyW') && !shift && !this.fly);
+    // Drawing a bow slows you to crouch speed and cancels sprint.
+    this.sprinting = !!(this.sprintOn && this.keys.has('KeyW') && !shift && !this.fly && !this.bowSlow);
 
     let speed;
     if (this.fly && shift) speed = 22;
     else if (this.fly) speed = 14;
     else if (this.crouching) speed = 1.6; // sneak/crouch crawl
+    else if (this.bowSlow) speed = 1.6; // drawing a bow = crouch speed
     else if (this.sprinting) speed = 7.6;
     else speed = 5.2;
 

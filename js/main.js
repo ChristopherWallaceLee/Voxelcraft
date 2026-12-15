@@ -172,12 +172,19 @@ function resolveBots() {
   const toggle = $('#bots-toggle');
   return toggle ? toggle.checked : false;
 }
+function resolveTeamSize() {
+  const fromUrl = location.search.match(/[?&]teamsize=([^&]+)/i);
+  const raw = fromUrl ? fromUrl[1] : ($('#team-size-select')?.value || '1');
+  const n = parseInt(raw, 10);
+  return Number.isFinite(n) ? Math.max(1, Math.min(3, n)) : 1;
+}
 const urlMode = getModeFromURL();
 const urlBots = getBotsFromURL();
 
 // Global mode state (resolved after menu mounts)
 let currentMode = urlMode || 'normal';
 let currentBots = urlBots !== null ? urlBots : false;
+let currentTeamSize = 1;
 if (!seed) {
   const inputVal = $("#seed-input")?.value?.trim();
   seed = inputVal || Math.random().toString(36).substring(2, 10);
@@ -338,6 +345,69 @@ const interaction = new Interaction(world, camera, scene, {
   getFacingDir6: () => { const d = player.getDirection(); return dirFromLook(d.x, d.y, d.z); },
   onUseBlock: (x, y, z, id) => useBlock(x, y, z, id),
 });
+
+// ------------------------------------------------------------
+// 6a. First-person held-item viewmodel (bottom-right of screen):
+// sword swing animation on LMB, animated bow pull-back while drawing.
+scene.add(camera);
+const viewmodel = new THREE.Group();
+camera.add(viewmodel);
+function _vmTexture(tile) {
+  const img = new Image();
+  const t = new THREE.Texture(img);
+  img.onload = () => { t.needsUpdate = true; };
+  img.src = getTileDataURL(tile, 128);
+  return t;
+}
+function _vmPlane(tile, size) {
+  const m = new THREE.Mesh(
+    new THREE.PlaneGeometry(size, size),
+    new THREE.MeshBasicMaterial({ map: _vmTexture(tile), transparent: true, side: THREE.DoubleSide })
+  );
+  m.renderOrder = 999;
+  return m;
+}
+const vmSword = _vmPlane('diamond_sword', 0.55);
+const vmBow = new THREE.Group();
+const vmBowMesh = _vmPlane('bow', 0.62);
+vmBow.add(vmBowMesh);
+const vmArrow = new THREE.Mesh(
+  new THREE.BoxGeometry(0.035, 0.035, 0.55),
+  new THREE.MeshBasicMaterial({ color: 0x8a6a3b })
+);
+vmArrow.position.set(0.22, 0, -0.05); // nocked, pointing forward (-z)
+vmBow.add(vmArrow);
+viewmodel.add(vmSword, vmBow);
+let vmSwingT = 99; // seconds since last sword swing (big = idle)
+document.addEventListener('mousedown', (e) => {
+  if (e.button !== 0 || !started || document.pointerLockElement == null) return;
+  if (hotbarBlocks[selectedSlot] === BLOCK.SWORD) vmSwingT = 0;
+});
+function updateViewmodel(dt) {
+  const held = hotbarBlocks[selectedSlot];
+  const spectating = !!(gamemodes && gamemodes.spectator);
+  const showVm = started && !spectating;
+  vmSword.visible = showVm && held === BLOCK.SWORD;
+  if (vmSword.visible) {
+    vmSwingT += dt;
+    const p = Math.min(1, vmSwingT / 0.28);
+    const swing = p < 1 ? Math.sin(p * Math.PI) : 0;
+    const bob = Math.sin(performance.now() * 0.0022) * 0.012;
+    vmSword.position.set(0.44 - swing * 0.28, -0.42 + swing * 0.3 + bob, -0.75);
+    vmSword.rotation.set(-0.25 - swing * 1.3, 0.2, 0.45 + swing * 0.9);
+  }
+  const showBow = showVm && held === BLOCK.BOW;
+  vmBow.visible = showBow;
+  if (showBow) {
+    const f = gamemodes && typeof gamemodes.bowChargeFraction === 'function' ? gamemodes.bowChargeFraction() : 0;
+    // Pull-back: bow draws toward the camera and tilts as charge builds.
+    vmBow.position.set(0.42 - f * 0.05, -0.34 + f * 0.06, -0.72 - f * 0.04);
+    vmBow.rotation.set(0, 0.1, 0.12 + f * 0.25);
+    // Nocked arrow (visible with ammo) pulls back with the string.
+    vmArrow.visible = !gamemodes || (gamemodes.arrowCount || 0) > 0 || gamemodes._bowCharging;
+    vmArrow.position.z = -0.05 + f * 0.22;
+  }
+}
 
 // ------------------------------------------------------------
 // 6b. Multiplayer (optional): connects only if a relay URL is configured
@@ -517,8 +587,9 @@ function startCurrentMode(opts = {}) {
   const mode = resolveMode();
   currentMode = mode;
   currentBots = resolveBots();
+  currentTeamSize = opts.teamSize !== undefined && opts.teamSize !== null ? Math.max(1, Math.min(3, parseInt(opts.teamSize, 10) || 1)) : resolveTeamSize();
   if (mode === "normal") return false;
-  ensureGameModes().start(mode, { bots: currentBots, initialShift: opts.initialShift || 0 });
+  ensureGameModes().start(mode, { bots: currentBots, teamSize: currentTeamSize, initialShift: opts.initialShift || 0 });
   return true;
 }
 
@@ -701,6 +772,7 @@ function animate() {
     world.dirty = false;
   }
 
+  updateViewmodel(dt);
   renderer.render(scene, camera);
 
   // periodic HUD info update (every 250 ms)
