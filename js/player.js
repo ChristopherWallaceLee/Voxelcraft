@@ -70,12 +70,22 @@ export class Player {
     this.pos.set(ix + 0.5, this.world.heightAt(ix, iz) + 1.01, iz + 0.5);
     this.vel.set(0, 0, 0);
     this.kbX = 0; this.kbZ = 0; this._lastKbX = 0; this._lastKbZ = 0;
+    this._phaseBlock = null;
   }
 
   // Minecraft-style knockback: horizontal impulse (blocks/sec) that decays
   // in _step on top of movement, plus a vertical pop.
   clearKnockback() {
     this.kbX = 0; this.kbZ = 0; this._lastKbX = 0; this._lastKbZ = 0;
+  }
+
+  // Jump-placed block below the player: passed through while rising, solid
+  // once losing elevation (vel.y <= 0) so you land/jump on it on the way down.
+  setPhaseBlock(x, y, z) { this._phaseBlock = { x, y, z }; }
+  _isSolidForMove(bx, by, bz) {
+    const pb = this._phaseBlock;
+    if (pb && pb.x === bx && pb.y === by && pb.z === bz && this.vel.y > 0) return false;
+    return this.world.isSolid(bx, by, bz);
   }
 
   applyKnockback(dx, dz, power = 9, vy = 5.9) {
@@ -145,6 +155,11 @@ export class Player {
     this.vel.x -= (this._lastKbX || 0);
     this.vel.z -= (this._lastKbZ || 0);
     this._lastKbX = 0; this._lastKbZ = 0;
+
+    // Phase block (jump-placed below): forget it once we're no longer inside it.
+    if (this._phaseBlock && !this.intersectsBlock(this._phaseBlock.x, this._phaseBlock.y, this._phaseBlock.z)) {
+      this._phaseBlock = null;
+    }
 
     // Momentum cutoff (1.8.9: <0.005 blocks/tick = 0.1 b/s -> axis = 0)
     if (Math.abs(this.vel.x) < 0.1) this.vel.x = 0;
@@ -237,7 +252,7 @@ export class Player {
       for (let bx = x0; bx <= x1 && !hit; bx++)
         for (let by = y0; by <= y1 && !hit; by++)
           for (let bz = z0; bz <= z1 && !hit; bz++)
-            if (this.world.isSolid(bx, by, bz)) {
+            if (this._isSolidForMove(bx, by, bz)) {
               hit = true;
               if (a === 'x') {
                 if (this.vel.x > 0) { min = Math.min(min, bx); max = Math.max(max, bx); }
@@ -252,23 +267,15 @@ export class Player {
             }
 
       if (hit) {
-        const velAxis = this.vel[a];
         if (this.vel[a] > 0) {
           this.pos[a] = min - (a === 'y' ? PLAYER_HEIGHT : PLAYER_HALF) - 0.001;
         } else {
           if (a === 'y') { this.pos.y = max; this.onGround = true; }
           else this.pos[a] = max + PLAYER_HALF + 0.001;
         }
+        // Only the contact axis stops (no bounce, no grip): the other axes
+        // keep their velocity so you slide freely along walls.
         this.vel[a] = 0;
-        // No bouncing/sliding off blocks: hitting a wall (or ceiling)
-        // loses ALL momentum — horizontal velocity and knockback cleared.
-        // Landing on the ground only stops vertical velocity.
-        const landed = a === 'y' && velAxis <= 0;
-        if (!landed) {
-          this.vel.x = 0;
-          this.vel.z = 0;
-          this.clearKnockback();
-        }
       }
     }
 

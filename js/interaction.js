@@ -594,9 +594,17 @@ export class Interaction {
     if (existing != null && existing !== BLOCK.AIR && existing !== BLOCK.WATER && !existingDef?.replaceable) return false;
 
     const player = this.opts?.player ?? this.player ?? null;
-    if (typeof player?.intersectsBlock === 'function' && player.intersectsBlock(tx, ty, tz)) return false;
+    let phasePlace = false;
+    if (typeof player?.intersectsBlock === 'function' && player.intersectsBlock(tx, ty, tz)) {
+      // Jump-placing below you: allowed for a cell below feet level. It is
+      // registered as a phase block — passed through while rising, solid
+      // once losing elevation, so you only land/jump on it on the way down.
+      if (ty < player.pos.y) phasePlace = true;
+      else return false;
+    }
 
     this.world.setBlock(tx, ty, tz, placedId);
+    if (phasePlace) { try { player.setPhaseBlock?.(tx, ty, tz); } catch {} }
     if (typeof this.opts?.onEdit === 'function') this.opts.onEdit();
     return true;
   }

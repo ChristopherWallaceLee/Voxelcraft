@@ -132,6 +132,7 @@ export class GameModes {
     try { if (typeof v.set === 'function') v.set(0, 0, 0); } catch {}
     try { v.x = 0; v.y = 0; v.z = 0; } catch {}
     try { if (typeof this.player.clearKnockback === 'function') this.player.clearKnockback(); } catch {}
+    try { this.player._phaseBlock = null; } catch {}
   }
   _teleportPlayer(pos, yaw) {
     const p = this.player;
@@ -917,7 +918,7 @@ export class GameModes {
     bot.hp -= a.dmg;
     try {
       const len = Math.hypot(a.vel.x, a.vel.z) || 1;
-      bot.vel.x = (a.vel.x / len) * 5; bot.vel.z = (a.vel.z / len) * 5; bot.vel.y = 3;
+      bot.vel.x = (a.vel.x / len) * 9; bot.vel.z = (a.vel.z / len) * 9; bot.vel.y = 6.69; // same KB as a normal hit
     } catch {}
     if (bot.hp <= 0) this._killBot(bot, 'arrow');
   }
@@ -946,7 +947,7 @@ export class GameModes {
             this.health > 0 && this.respawnTimer <= 0) {
           if (this._arrowHitsBox(a.pos, this._playerPosVec())) {
             const fp = a.pos.clone();
-            fp.kbPower = 3; fp.kbVy = 2; fp.sprint = false; fp.crit = false;
+            fp.kbPower = 9; fp.kbVy = 6.69; fp.sprint = false; fp.crit = false; // same KB as a normal hit
             this.applyHit(a.dmg, fp);
             dead = true; break;
           }
@@ -956,7 +957,7 @@ export class GameModes {
             if (this._arrowHitsBox(a.pos, rc.pos)) {
               this._send('hit', {
                 targetId: rc.id, dmg: a.dmg, fromTeam: this.localTeam, sprint: false,
-                arrow: true, kbPower: 3, kbVy: 2,
+                arrow: true, kbPower: 9, kbVy: 6.69, // same KB as a normal hit
                 fx: a.pos.x, fy: a.pos.y, fz: a.pos.z,
               });
               dead = true; break;
@@ -1033,7 +1034,7 @@ export class GameModes {
       // Crits (x1.5 damage in `amount`) use walking knockback. KB decays
       // 4/s in air / 9/s on ground in player.js, giving those distances.
       const sprintKb = fromPos && fromPos.sprint && !fromPos.crit;
-      // Arrows pass kbPower/kbVy overrides (gentler than melee knockback).
+      // Arrows pass kbPower/kbVy overrides (same KB as a normal walking hit).
       const power = fromPos && Number.isFinite(fromPos.kbPower) ? fromPos.kbPower : (sprintKb ? 13 : 9);
       const vyv = fromPos && Number.isFinite(fromPos.kbVy) ? fromPos.kbVy : (sprintKb ? 8.0 : 6.69);
       if (this.player && typeof this.player.applyKnockback === 'function') {
