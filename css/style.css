@@ -176,19 +176,25 @@ body::after {
 #crosshair::after {
     content: '';
     position: absolute;
-    left: 0;
-    right: 0;
-    border: 2px solid var(--crosshair-white);
+    background: var(--crosshair-white);
 }
 
 #crosshair::before {
-    height: 20px;
-    transform: rotate(45deg);
+    /* horizontal bar of the plus */
+    left: 0;
+    right: 0;
+    top: 50%;
+    height: 2px;
+    margin-top: -1px;
 }
 
 #crosshair::after {
-    width: 20px;
-    transform: rotate(-45deg);
+    /* vertical bar of the plus */
+    top: 0;
+    bottom: 0;
+    left: 50%;
+    width: 2px;
+    margin-left: -1px;
 }
 
 /* === HUD & Hidden === */

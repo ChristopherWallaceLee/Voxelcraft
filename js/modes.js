@@ -47,7 +47,7 @@ export class GameModes {
     this.currency = { iron: 0, gold: 0, diamond: 0, emerald: 0 };
     this.swordLvl = 0;
     this.pickLvl = 0;
-    this.attackDamage = 4;
+    this.attackDamage = 2; // sword damage: 1 heart (2 HP)
     this._attackCd = 0;
     this._hurtCd = 0;
     this.bedsAlive = [true, true, true, true];
@@ -346,7 +346,7 @@ export class GameModes {
     this.localTeam = lt;
     this.health = 20;
     this.currency = { iron: 0, gold: 0, diamond: 0, emerald: 0 };
-    this.swordLvl = 0; this.pickLvl = 0; this.attackDamage = 4;
+    this.swordLvl = 0; this.pickLvl = 0; this.attackDamage = 2;
     this._attackCd = 0; this._hurtCd = 0;
     this.bedsAlive = Array.from({ length: this.teamCount }, () => true);
     this.scores = { 0: 0, 1: 0 };
@@ -390,7 +390,7 @@ export class GameModes {
     const woolId = (this._teams()[this.localTeam] || {}).wool || BLOCK.WOOL_RED;
     this._setHotbar(0, BLOCK.SWORD);
     this._setHotbar(1, woolId);
-    this.attackDamage = 7; // diamond sword
+    this.attackDamage = 2; // diamond sword = 1 heart of damage
     if (this.mode === 'bridge') {
       // The Bridge: sword + team wool only, every other slot empty.
       for (let i = 2; i < 9; i++) this._setHotbar(i, null);
@@ -446,7 +446,7 @@ export class GameModes {
       { label: 'Planks x16 — 8 Iron', short: 'Planks', cost: { iron: 8 }, apply: () => this._setHotbar(this._selectedSlot(), BLOCK.PLANKS) },
       { label: 'Stone x16 — 12 Iron', short: 'Stone', cost: { iron: 12 }, apply: () => this._setHotbar(this._selectedSlot(), BLOCK.STONE) },
       { label: 'Obsidian x4 — 2 Gold', short: 'Obsidian', cost: { gold: 2 }, apply: () => this._setHotbar(this._selectedSlot(), BLOCK.OBSIDIAN) },
-      { label: 'Sword upgrade — 16 Iron', short: 'Sword upgrade', cost: { iron: 16 }, apply: () => { this.swordLvl++; this.attackDamage = 7 + 2 * this.swordLvl; } },
+      { label: 'Sword upgrade — 16 Iron', short: 'Sword upgrade', cost: { iron: 16 }, apply: () => { this.swordLvl++; this.attackDamage = 2 + this.swordLvl; } },
       { label: 'Pickaxe — 10 Iron', short: 'Pickaxe', cost: { iron: 10 }, apply: () => { this.pickLvl++; } },
     ];
   }
@@ -678,8 +678,8 @@ export class GameModes {
         const dBot = new THREE.Vector3(bot.pos.x, bot.pos.y + 1, bot.pos.z);
         const dPlayer = new THREE.Vector3(pp.x, pp.y + 1, pp.z);
         if (dBot.distanceTo(dPlayer) < 2.6 || d < 2.6) {
-          bot.atkCd = 0.9;
-          this.applyHit(3, bot.pos);
+          bot.atkCd = 0.5; // same 2 hits/second cap as the player
+          this.applyHit(2, bot.pos); // bot sword = 1 heart
         }
       }
     }
@@ -724,8 +724,13 @@ export class GameModes {
     const eye = pp.clone();
     eye.y += (this.player && this.player.crouching && !this.player.fly) ? 1.27 : 1.62;
     const fwd = this._forward();
-    const baseDmg = this.attackDamage || 4;
-    // Critical hit: attacker is airborne and falling (MC rule) -> x1.5 damage.
+    // Only the sword does good damage: sword = 1 heart (2 HP, +shop upgrades),
+    // anything else held (wool/blocks/hand) = half a heart (1 HP).
+    let heldId = null;
+    try { heldId = (this.getHotbarBlocks ? this.getHotbarBlocks()[this._selectedSlot()] : null); } catch {}
+    const baseDmg = heldId === BLOCK.SWORD ? (this.attackDamage || 2) : 1;
+    // Critical hit: attacker is airborne and falling (MC rule) -> x1.5 damage
+    // (sword crit = 1.5 hearts).
     const p = this.player;
     const crit = !!(p && !p.onGround && !p.fly && p.vel && p.vel.y < 0);
     const dmg = crit ? baseDmg * 1.5 : baseDmg;
@@ -748,10 +753,10 @@ export class GameModes {
     }
     for (const rc of this._remoteCandidates()) consider(rc);
     if (!best) return false;
-    // Sword swing cooldown (~0.6s, MC 1.6 atk/s): swing is consumed but no
-    // extra damage/KB — stops click-spam from stacking knockback.
+    // Attack cooldown exactly 0.5s = at most 2 registered hits per second:
+    // swings during cooldown are consumed but deal no damage/KB.
     if ((this._attackCd || 0) > 0) return true;
-    this._attackCd = 0.6;
+    this._attackCd = 0.5;
     if (best.type === 'bot') {
       const bot = best.bot;
       bot.hp -= dmg;
@@ -1054,7 +1059,7 @@ export class GameModes {
           const fp = new THREE.Vector3(data.fx || 0, data.fy || 0, data.fz || 0);
           fp.sprint = !!data.sprint;
           fp.crit = !!data.crit;
-          this.applyHit(data.dmg !== undefined ? data.dmg : 3, fp);
+          this.applyHit(data.dmg !== undefined ? data.dmg : 2, fp);
         }
         break;
       }
