@@ -708,7 +708,7 @@ export class GameModes {
         bot.pos.z += (dz / distXZ) * 4.2 * dt;
         bot.yaw = Math.atan2(dx, dz);
       }
-      bot.vel.y -= 20.16 * dt; // matches player gravity
+      bot.vel.y -= 32 * dt; // matches player (1.8.9) gravity
       bot.pos.y += bot.vel.y * dt;
       const gy = this._botGroundY(Math.floor(bot.pos.x), Math.floor(bot.pos.z));
       if (gy >= 0) {
@@ -817,9 +817,9 @@ export class GameModes {
       try {
         const dx = bot.pos.x - pp.x, dz = bot.pos.z - pp.z;
         const len = Math.hypot(dx, dz) || 1;
-        const bp = sprinting ? 12.6 : 8.6; // walking ~2 blocks back, sprint ~3 (at g=20.16)
+        const bp = sprinting ? 13 : 9; // walking ~2 blocks back, sprint ~3 (at g=32)
         bot.vel.x = (dx / len) * bp; bot.vel.z = (dz / len) * bp;
-        bot.vel.y = sprinting ? 6.35 : 5.31; // ~1.0 / ~0.7 blocks up at g=20.16
+        bot.vel.y = sprinting ? 8.0 : 6.69; // ~1.0 / ~0.7 blocks up at g=32
       } catch {}
       if (bot.hp <= 0) this._killBot(bot, 'combat');
       // Sprint bonus is first-hit only: landing a sprint hit consumes sprint
@@ -1028,14 +1028,14 @@ export class GameModes {
       let dz = pp.z - (fromPos && Number.isFinite(fromPos.z) ? fromPos.z : pp.z);
       const len = Math.hypot(dx, dz);
       if (len > 0.001) { dx /= len; dz /= len; } else { dx = 0; dz = 0; }
-      // Exact knockback (retuned for gravity 20.16): walking hit = 2 blocks
-      // back, 0.7 up (power 8.6, vy 5.31); sprint = 3 back, 1.0 up (12.6, 6.35).
+      // Exact knockback (retuned for 1.8.9 gravity 32): walking hit = 2 blocks
+      // back, 0.7 up (power 9, vy 6.69); sprint = 3 back, 1.0 up (13, 8.0).
       // Crits (x1.5 damage in `amount`) use walking knockback. KB decays
       // 4/s in air / 9/s on ground in player.js, giving those distances.
       const sprintKb = fromPos && fromPos.sprint && !fromPos.crit;
       // Arrows pass kbPower/kbVy overrides (gentler than melee knockback).
-      const power = fromPos && Number.isFinite(fromPos.kbPower) ? fromPos.kbPower : (sprintKb ? 12.6 : 8.6);
-      const vyv = fromPos && Number.isFinite(fromPos.kbVy) ? fromPos.kbVy : (sprintKb ? 6.35 : 5.31);
+      const power = fromPos && Number.isFinite(fromPos.kbPower) ? fromPos.kbPower : (sprintKb ? 13 : 9);
+      const vyv = fromPos && Number.isFinite(fromPos.kbVy) ? fromPos.kbVy : (sprintKb ? 8.0 : 6.69);
       if (this.player && typeof this.player.applyKnockback === 'function') {
         this.player.applyKnockback(dx, dz, power, vyv);
       } else {

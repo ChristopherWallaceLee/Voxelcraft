@@ -6,9 +6,12 @@ export const PLAYER_HEIGHT = 1.8;
 export const EYE_HEIGHT = 1.62;
 
 const PITCH_MAX = 1.55;
-const GRAVITY = 20.16; // 20% less than 25.2 (which was 10% less than the original 28)
-const MAX_FALL = -50;
-const JUMP = 7.1; // peak = 7.1^2/(2*20.16) ≈ 1.25 blocks
+// Minecraft 1.8.9 vertical physics, converted to per-second units:
+// per tick Vy = (Vy - 0.08) * 0.98  =>  gravity 32 b/s^2, drag k=0.404/s,
+// terminal fall -78.4 b/s, jump velocity 0.42 b/tick = 8.4 b/s (peak ~1.25).
+const GRAVITY = 32;
+const MAX_FALL = -78.4;
+const JUMP = 8.4;
 const ACCEL = 8;
 
 export class Player {
@@ -128,13 +131,13 @@ export class Player {
     // Drawing a bow slows you to crouch speed and cancels sprint.
     this.sprinting = !!(this.sprintOn && this.keys.has('KeyW') && !shift && !this.fly && !this.bowSlow);
 
+    // Fly speeds only; ground/air speeds come from the 1.8.9 formulas below.
     let speed;
     if (this.fly && shift) speed = 22;
     else if (this.fly) speed = 14;
-    else if (this.crouching) speed = 1.6; // sneak/crouch crawl
-    else if (this.bowSlow) speed = 1.6; // drawing a bow = crouch speed
-    else if (this.sprinting) speed = 7.6;
-    else speed = 5.2;
+    else speed = 0;
+    const diagonal = (this.keys.has('KeyW') || this.keys.has('KeyS')) && (this.keys.has('KeyA') || this.keys.has('KeyD'));
+    const mStrafe = diagonal ? 1.0 : 0.98;
 
     // Remove last substep's knockback from velocity before movement blending,
     // otherwise the acceleration lerp carries KB forward and it double-counts
@@ -143,26 +146,35 @@ export class Player {
     this.vel.z -= (this._lastKbZ || 0);
     this._lastKbX = 0; this._lastKbZ = 0;
 
-    if (this.onGround || this.fly) {
-      // Ground (and fly): accelerate toward the target speed with the
-      // previous exponential ramp/friction (reverted from the 1 block/s cap).
-      const t = 1 - Math.exp(-(this.fly ? 14 : 9.5) * dt);
+    // Momentum cutoff (1.8.9: <0.005 blocks/tick = 0.1 b/s -> axis = 0)
+    if (Math.abs(this.vel.x) < 0.1) this.vel.x = 0;
+    if (Math.abs(this.vel.z) < 0.1) this.vel.z = 0;
+
+    if (this.fly) {
+      const t = 1 - Math.exp(-14 * dt);
       this.vel.x += (wx * speed - this.vel.x) * t;
       this.vel.z += (wz * speed - this.vel.z) * t;
+    } else if (this.onGround) {
+      // 1.8.9 ground movement: slipperiness 0.6 => drag 0.546/tick
+      // (0.91 air * 0.6). Terminal speeds from the spec table; the
+      // exponential approach rate k=-ln(0.546)*20 converges to them.
+      // Bow draw keeps the crouch/sneak speed (per earlier instruction).
+      let targetSpeed = (this.crouching || this.bowSlow) ? 1.29 : this.sprinting ? 5.612 : 4.317;
+      if (diagonal) targetSpeed /= 0.98; // diagonal bonus
+      const t = 1 - Math.exp(-12.09 * dt);
+      this.vel.x += (wx * targetSpeed - this.vel.x) * t;
+      this.vel.z += (wz * targetSpeed - this.vel.z) * t;
     } else {
-      // Air control: you can only change velocity by 0.1 blocks/s per second.
-      // Air friction: below 1 block/s speed is halved per second; at/above
-      // 1 block/s it is reduced by 0.5 blocks/s per second (smooth slowdown).
-      const hs = Math.hypot(this.vel.x, this.vel.z);
-      if (hs > 1e-6) {
-        const ns = hs < 1 ? hs * Math.pow(0.5, dt) : Math.max(0, hs - 0.5 * dt);
-        const sc = ns / hs;
-        this.vel.x *= sc;
-        this.vel.z *= sc;
-      }
+      // 1.8.9 air: drag 0.91/tick (k=1.887/s) plus air acceleration
+      // A = 0.02 * Mstate * Mstrafe per tick (= *400 for b/s^2).
+      const fr = Math.exp(-1.887 * dt);
+      this.vel.x *= fr;
+      this.vel.z *= fr;
       if (len > 1e-6) {
-        this.vel.x += wx * 0.1 * dt;
-        this.vel.z += wz * 0.1 * dt;
+        const mState = this.crouching ? 0.3 : this.bowSlow ? 0.2 : this.sprinting ? 1.3 : 1.0;
+        const accel = 0.02 * mState * mStrafe * 400;
+        this.vel.x += wx * accel * dt;
+        this.vel.z += wz * accel * dt;
       }
     }
 
@@ -182,8 +194,19 @@ export class Player {
       let tvy = (space ? speed : 0) - (shift ? speed : 0);
       this.vel.y += (tvy - this.vel.y) * Math.min(1, ACCEL * dt);
     } else {
-      this.vel.y = Math.max(MAX_FALL, this.vel.y - GRAVITY * dt);
-      if (space && this.onGround) this.vel.y = JUMP;
+      // 1.8.9 vertical: Vy_next = (Vy - 0.08) * 0.98 per tick, converted:
+      // gravity 32 b/s^2 with drag k=0.404/s, terminal -78.4 b/s.
+      if (Math.abs(this.vel.y) < 0.1) this.vel.y = 0; // momentum cutoff
+      this.vel.y += (-GRAVITY - 0.404 * this.vel.y) * dt;
+      this.vel.y = Math.max(MAX_FALL, this.vel.y);
+      if (space && this.onGround) {
+        this.vel.y = JUMP; // 0.42 blocks/tick
+        if (this.sprinting) {
+          // Sprint-jump boost: +0.2 blocks/tick along facing angle (=4 b/s)
+          this.vel.x += -sy * 4;
+          this.vel.z += -cy * 4;
+        }
+      }
       this.onGround = false;
     }
 
