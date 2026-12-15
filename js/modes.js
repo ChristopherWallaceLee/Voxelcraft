@@ -52,6 +52,7 @@ export class GameModes {
     this._hurtCd = 0;
     this.arrowCount = 1; // start with 1 arrow
     this.absorption = 0; // golden-apple absorb hearts (HP)
+    this.appleCount = 8; // starting golden apples
     this._eatCharging = false;
     this._arrowRegen = 0;
     this._bowCharging = false;
@@ -323,6 +324,28 @@ export class GameModes {
     digPit(126 - shift);
     this._portalFrame(33);
     this._portalFrame(127 - shift);
+    // Hills over both goals (goal pits stay exactly where they are): a dirt
+    // mound with a grass cap covering each pit, with TWO doorways in the
+    // front wall — one on the left side, one on the right — leading into
+    // the chamber over the pit so you can drop in and touch the portal.
+    const buildHill = (hx0, hx1, frontX) => {
+      const hz0 = 76, hz1 = 84;
+      for (let x = hx0; x <= hx1; x++) for (let z = hz0; z <= hz1; z++) {
+        this._set(x, 45, z, BLOCK.DIRT); // roof
+        const edge = (x === hx0 || x === hx1 || z === hz0 || z === hz1);
+        this._set(x, 43, z, edge ? BLOCK.DIRT : BLOCK.AIR);
+        this._set(x, 44, z, edge ? BLOCK.DIRT : BLOCK.AIR);
+      }
+      for (let x = hx0 + 1; x <= hx1 - 1; x++) for (let z = hz0 + 1; z <= hz1 - 1; z++)
+        this._set(x, 46, z, BLOCK.GRASS); // grassy hill top
+      // Doors: left (z77-78) and right (z82-83) openings in the front wall.
+      for (const dz of [77, 78, 82, 83]) {
+        this._set(frontX, 43, dz, BLOCK.AIR);
+        this._set(frontX, 44, dz, BLOCK.AIR);
+      }
+    };
+    buildHill(32, 36, 36);                    // west goal hill (front faces bridge, +x)
+    buildHill(124 - shift, 128 - shift, 124 - shift); // east goal hill (front faces bridge, -x)
     // Prebuilt bridge halves on a stone causeway extending 6 blocks below
     // deck level: west half red wool, east half purple wool. The east side
     // slides west until the two halves touch (see _shiftEastIsland).
@@ -381,6 +404,7 @@ export class GameModes {
     this._attackCd = 0; this._hurtCd = 0;
     this.arrowCount = 1; this._arrowRegen = 0; this._bowCharging = false;
     this.absorption = 0; this._eatCharging = false;
+    this.appleCount = 8;
     // Bridge team size (1 = 1v1, 2 = 2v2, 3 = 3v3); capacity = 2x this.
     const _ts = parseInt(opts.teamSize, 10);
     this.playersPerTeam = this.mode === 'bridge' ? Math.max(1, Math.min(3, Number.isFinite(_ts) && _ts > 0 ? _ts : 1)) : 1;
@@ -856,6 +880,7 @@ export class GameModes {
   eatStart() {
     if (!this.active || this.ended || this.eliminated || this.spectator || this.respawnTimer > 0 || this.health <= 0) return false;
     if (this._heldId() !== BLOCK.GOLDEN_APPLE) return false;
+    if ((this.appleCount || 0) <= 0) return false;
     if (this.health >= 20 && (this.absorption || 0) >= 4) return false;
     this._eatCharging = true;
     this._eatStartT = performance.now() / 1000;
@@ -870,7 +895,8 @@ export class GameModes {
     return this.eatGoldenApple();
   }
   _ensureAppleSlot() {
-    // Both players always carry a golden apple (refilled on respawn).
+    // Both players start with 8 golden apples; refilled on respawn.
+    if ((this.appleCount || 0) < 8) this.appleCount = 8;
     const slot = this.mode === 'bridge' ? 3 : 5;
     try {
       const bars = this.getHotbarBlocks ? this.getHotbarBlocks() : [];
@@ -883,9 +909,11 @@ export class GameModes {
     if (!this.active || this.ended || this.eliminated || this.spectator || this.respawnTimer > 0 || this.health <= 0) return false;
     if (this._heldId() !== BLOCK.GOLDEN_APPLE) return false;
     if (this.health >= 20 && (this.absorption || 0) >= 4) return false;
-    this.health = Math.min(20, this.health + 4);
+    // Unlike a normal golden apple: COMPLETE heal + bonus 2 hearts absorption.
+    this.health = 20;
     if ((this.absorption || 0) < 4) this.absorption = 4;
-    try { this._setHotbar(this._selectedSlot(), null); } catch {}
+    this.appleCount = Math.max(0, (this.appleCount || 0) - 1);
+    if (this.appleCount <= 0) { try { this._setHotbar(this._selectedSlot(), null); } catch {} }
     this._chat('Game', 'You ate a golden apple 🍎 (+2 hearts, absorption)');
     this._updateHud(true);
     return true;
@@ -1391,8 +1419,9 @@ export class GameModes {
     if (currency) {
       try {
         const arrowTxt = (this.arrowCount || 0) > 0 ? '🏹×1' : `🏹…${Math.max(0, Math.ceil(5 - (this._arrowRegen || 0)))}s`;
-        if (this.mode === 'bridge') currency.textContent = `❤ ${Math.ceil(this.health)}  Score ${this.scores[0] || 0} - ${this.scores[1] || 0}  ${arrowTxt}`;
-        else currency.textContent = `⛓ ${this.currency.iron || 0}  🥇 ${this.currency.gold || 0}  💎 ${this.currency.diamond || 0}  💚 ${this.currency.emerald || 0}  ❤ ${Math.ceil(this.health)}  Sword Lv${this.swordLvl} Pick Lv${this.pickLvl}  ${arrowTxt}`;
+        const appleTxt = `🍎×${Math.max(0, this.appleCount || 0)}`;
+        if (this.mode === 'bridge') currency.textContent = `❤ ${Math.ceil(this.health)}  Score ${this.scores[0] || 0} - ${this.scores[1] || 0}  ${arrowTxt}  ${appleTxt}`;
+        else currency.textContent = `⛓ ${this.currency.iron || 0}  🥇 ${this.currency.gold || 0}  💎 ${this.currency.diamond || 0}  💚 ${this.currency.emerald || 0}  ❤ ${Math.ceil(this.health)}  Sword Lv${this.swordLvl} Pick Lv${this.pickLvl}  ${arrowTxt}  ${appleTxt}`;
       } catch {}
     }
     const heartsEl = this._el('mode-hearts');
@@ -1463,6 +1492,8 @@ export class GameModes {
       if (this._arrowRegen >= 5) { this.arrowCount = 1; this._arrowRegen = 0; this._updateHud(true); }
     }
     this._updateArrows(dt);
+    // Eating animation finishes by itself after 1.6s of holding.
+    if (this._eatCharging && performance.now() / 1000 - (this._eatStartT || 0) >= 1.6) this.eatRelease(1.6);
 
     // The Bridge flow: bridges start connected. Players wait inside their
     // glass room above the island; once a second player is in, a 10s
