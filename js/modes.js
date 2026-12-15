@@ -172,6 +172,12 @@ export class GameModes {
     const dx = CX - t.ix, dz = CZ - t.iz;
     return { pos: new THREE.Vector3(t.ix + 0.5, 44, t.iz + 0.5), yaw: Math.atan2(-dx, -dz) };
   }
+  _waitingRoomFor(team) {
+    const r = this._waitingRooms && this._waitingRooms[team];
+    if (r) return r;
+    const sp = this._spawnFor(team);
+    return { pos: new THREE.Vector3(sp.pos.x, 46, sp.pos.z), yaw: sp.yaw, minX: sp.pos.x - 2, maxX: sp.pos.x + 2, minZ: 77.5, maxZ: 84.5 };
+  }
   _bedPos(team) {
     const t = BEDWARS_TEAMS[team];
     return t ? { x: t.ix - 5, y: 43, z: t.iz - 5 } : null;
@@ -295,6 +301,31 @@ export class GameModes {
     };
     for (let x = 44; x <= 59; x++) segment(x, BLOCK.WOOL_RED);
     for (let x = 101 - shift; x <= 116 - shift; x++) segment(x, BLOCK.WOOL_PURPLE);
+    // See-through glass waiting rooms floating above each island's front
+    // edge: players wait inside until the opponent joins and the countdown
+    // finishes, then teleport down to their spawn. Built AFTER the segment
+    // column-clearing so the bridge-side walls/floor stay intact.
+    this._waitingRooms = {};
+    const buildRoom = (team, x0) => {
+      const z0 = 77, z1 = 84, x1 = x0 + 5;
+      for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) {
+        this._set(x, 45, z, BLOCK.GLASS); // floor
+        this._set(x, 49, z, BLOCK.GLASS); // ceiling
+      }
+      for (let y = 46; y <= 48; y++) {
+        for (let x = x0; x <= x1; x++) { this._set(x, y, z0, BLOCK.GLASS); this._set(x, y, z1, BLOCK.GLASS); }
+        for (let z = z0; z <= z1; z++) { this._set(x0, y, z, BLOCK.GLASS); this._set(x1, y, z, BLOCK.GLASS); }
+      }
+      for (let x = x0 + 1; x < x1; x++) for (let z = z0 + 1; z < z1; z++)
+        for (let y = 46; y <= 48; y++) this._set(x, y, z, BLOCK.AIR);
+      this._waitingRooms[team] = {
+        minX: x0 + 0.5, maxX: x1 + 0.5, minZ: z0 + 0.5, maxZ: z1 + 0.5,
+        pos: new THREE.Vector3(x0 + 3, 46, 80.5),
+        yaw: team === 1 ? Math.PI / 2 : -Math.PI / 2,
+      };
+    };
+    buildRoom(0, 39);
+    buildRoom(1, 116 - shift);
   }
 
   // ---- lifecycle -------------------------------------------------------------
@@ -322,19 +353,41 @@ export class GameModes {
     this.bedsAlive = Array.from({ length: this.teamCount }, () => true);
     this.scores = { 0: 0, 1: 0 };
     this.respawnTimer = 0; this.eliminated = false; this.spectator = false;
-    this.eastShift = Math.max(0, Math.min(41, parseInt(opts.initialShift, 10) || 0));
+    // Late joiner (both Bridge slots already taken by connected players):
+    // spectate instead of playing.
+    if (this.mode === 'bridge' && this._isConnected() && !this._botsArg) {
+      let others = 0;
+      try { if (this.mp.players && typeof this.mp.players.size === 'number') others = this.mp.players.size; } catch {}
+      if (others >= 2) { this.spectator = true; this.bridgePhaseLate = true; }
+    }
+    // Bridge halves start already connected (east side pre-shifted into place).
+    this.eastShift = this.mode === 'bridge' ? 41 : Math.max(0, Math.min(41, parseInt(opts.initialShift, 10) || 0));
     this._shiftTimer = 0;
     this.bridgeStarted = false;
     this._bridgeCountdown = 0;
+    this._bridgePhase = this.mode === 'bridge' ? (this.spectator ? 'spectate' : 'waiting') : 'playing'; // waiting|countdown|playing|spectate
+    this._pointCountdown = 0;
+    this._waitingRooms = null;
     this.goalTimer = 0; this._time = 0; this._hudTimer = 1; this._bedTimer = 0;
     this._statusTimer = 0; this._statusText = ''; this._bannerText = ''; this._bannerTimer = 0;
     this.winner = -1; this.ended = false;
     this.generators = [];
     this.active = true;
     if (this.mode === 'bridge') this._buildBridge(); else this._buildBedWars();
-    const spawn = this._spawnFor(this.localTeam);
-    this._teleportPlayer(spawn.pos, spawn.yaw);
-    try { if (this.player) this.player.fly = false; } catch {}
+    if (this.mode === 'bridge' && this.spectator) {
+      // Late joiner: free-fly spectate from above the middle of the bridge.
+      this._teleportPlayer(new THREE.Vector3(80.5, 54, 80.5), 0);
+      try { if (this.player) this.player.fly = true; } catch {}
+    } else if (this.mode === 'bridge') {
+      // Start inside the see-through glass waiting room above the island.
+      const room = this._waitingRoomFor(this.localTeam);
+      this._teleportPlayer(room.pos, room.yaw);
+      try { if (this.player) this.player.fly = false; } catch {}
+    } else {
+      const spawn = this._spawnFor(this.localTeam);
+      this._teleportPlayer(spawn.pos, spawn.yaw);
+      try { if (this.player) this.player.fly = false; } catch {}
+    }
     // Spawn loadout.
     const woolId = (this._teams()[this.localTeam] || {}).wool || BLOCK.WOOL_RED;
     this._setHotbar(0, BLOCK.SWORD);
@@ -630,7 +683,7 @@ export class GameModes {
   // ---- combat / death --------------------------------------------------------------
   onAttack() {
     if (!this.active || this.ended || this.eliminated || this.spectator || this.respawnTimer > 0 || this.health <= 0) return false;
-    if (this.mode === 'bridge' && !this.bridgeStarted) return false;
+    if (this.mode === 'bridge' && (!this.bridgeStarted || (this._pointCountdown || 0) > 0)) return false;
     const pp = this._playerPosVec();
     const eye = pp.clone(); eye.y += 1;
     const fwd = this._forward();
@@ -673,7 +726,7 @@ export class GameModes {
       try {
         const dx = bot.pos.x - pp.x, dz = bot.pos.z - pp.z;
         const len = Math.hypot(dx, dz) || 1;
-        const bp = sprinting ? 13 : 9; // ~2 blocks walking, ~3 sprinting
+        const bp = sprinting ? 11 : 8; // with air friction: ~2 blocks walking, ~2.5 sprinting
         bot.vel.x = (dx / len) * bp; bot.vel.z = (dz / len) * bp; bot.vel.y = 4.0;
       } catch {}
       if (bot.hp <= 0) this._killBot(bot, 'combat');
@@ -741,11 +794,11 @@ export class GameModes {
       let dz = pp.z - (fromPos && Number.isFinite(fromPos.z) ? fromPos.z : pp.z);
       const len = Math.hypot(dx, dz);
       if (len > 0.001) { dx /= len; dz /= len; } else { dx = 0; dz = 0; }
-      // Knockback tuned to distance: ~2 blocks back on a walking hit,
-      // ~3 blocks on a sprint hit (crits: x1.5 damage already in `amount`,
-      // walking-distance knockback). Decaying KB velocity so ground movement
-      // doesn't overwrite it next tick.
-      const power = fromPos && fromPos.sprint && !fromPos.crit ? 13 : 9;
+      // Knockback with air friction (KB decays at 4/s airborne in player.js):
+      // ~2 blocks back on a walking hit, ~2.5 on a sprint hit (crits: x1.5
+      // damage already in `amount`, walking-distance knockback). Decaying KB
+      // velocity so ground movement doesn't overwrite it next tick.
+      const power = fromPos && fromPos.sprint && !fromPos.crit ? 11 : 8;
       if (this.player && typeof this.player.applyKnockback === 'function') {
         this.player.applyKnockback(dx, dz, power, 4.0);
       } else {
@@ -763,7 +816,7 @@ export class GameModes {
   }
   damagePlayer(dmg, fromPos) { return this.applyHit(dmg, fromPos); }
   die(cause = 'unknown') {
-    if (!this.active || this.ended || this.eliminated || this.respawnTimer > 0) return false;
+    if (!this.active || this.ended || this.eliminated || this.spectator || this.respawnTimer > 0) return false;
     this.health = 0;
     this.goalTimer = 0;
     this._send('death', { team: this.localTeam, cause });
@@ -854,7 +907,7 @@ export class GameModes {
   }
   _resetPositions() {
     const spawn = this._spawnFor(this.localTeam);
-    this._teleportPlayer(spawn.pos, spawn.yaw);
+    if (!this.spectator) this._teleportPlayer(spawn.pos, spawn.yaw);
     if (this.health > 0 && !this.eliminated) this.health = 20;
     this.goalTimer = 0;
     for (const bot of this.bots) {
@@ -878,6 +931,7 @@ export class GameModes {
       this._bannerText = `${this._teamName(this.localTeam)} scored! ${this.scores[0]} - ${this.scores[1]}`;
       this._bannerTimer = 2;
       this._resetPositions();
+      if ((this.scores[this.localTeam] || 0) < 5) this._pointCountdown = 5; // 5s reset countdown
       this._checkWin();
       this._updateHud(true);
     }
@@ -953,6 +1007,7 @@ export class GameModes {
           this._bannerText = `${this._teamName(t)} scored! ${this.scores[0]} - ${this.scores[1]}`;
           this._bannerTimer = 2;
           this._resetPositions();
+          if ((this.scores[t] || 0) < 5) this._pointCountdown = 5;
           this._checkWin();
           this._updateHud(true);
         }
@@ -1046,39 +1101,77 @@ export class GameModes {
     this._attackCd = Math.max(0, (this._attackCd || 0) - dt);
     this._hurtCd = Math.max(0, (this._hurtCd || 0) - dt);
 
-    // The Bridge: hold players at spawn until 2 are playing AND the two
-    // bridge halves have slid together and touch; then a 3s countdown.
-    if (this.mode === 'bridge' && !this.bridgeStarted && !this.ended) {
-      let totalPlayers = 1 + this.bots.length;
-      try {
-        if (this._isConnected() && this.mp && this.mp.players && typeof this.mp.players.size === 'number') {
-          totalPlayers += this.mp.players.size;
-        }
-      } catch {}
-      const connected = (this.eastShift || 0) >= 41;
-      if (totalPlayers >= 2 && connected) {
-        if (this._bridgeCountdown <= 0) this._bridgeCountdown = 3;
-        this._bridgeCountdown -= dt;
-        this._bannerText = `Starting in ${Math.max(1, Math.ceil(this._bridgeCountdown))}...`;
+    // The Bridge flow: bridges start connected. Players wait inside their
+    // glass room above the island; once a second player is in, a 10s
+    // countdown runs in the room, then everyone drops to their spawn.
+    // After each point there's a 5s reset countdown at the spawns.
+    // Late joiners fly-spectate instead.
+    if (this.mode === 'bridge' && !this.ended) {
+      if (this._bridgePhase === 'spectate' || this.spectator) {
+        this._bannerText = 'Spectating — match already in progress';
         this._bannerTimer = 0.3;
         _bridgeWaiting = true;
-        if (this._bridgeCountdown <= 0) {
-          this.bridgeStarted = true;
-          this._bannerText = 'GO!';
-          this._bannerTimer = 2;
+        try { if (this.player) this.player.fly = true; } catch {}
+      } else if (!this.bridgeStarted) {
+        let totalPlayers = 1 + this.bots.length;
+        try {
+          if (this._isConnected() && this.mp && this.mp.players && typeof this.mp.players.size === 'number') {
+            totalPlayers += this.mp.players.size;
+          }
+        } catch {}
+        if (this._bridgePhase !== 'countdown') {
+          if (totalPlayers >= 2) {
+            this._bridgePhase = 'countdown';
+            this._bridgeCountdown = 10;
+          } else {
+            this._bannerText = 'Waiting for opponent… (1/2)';
+            this._bannerTimer = 0.3;
+          }
+        }
+        if (this._bridgePhase === 'countdown') {
+          this._bridgeCountdown -= dt;
+          this._bannerText = `Starting in ${Math.max(1, Math.ceil(this._bridgeCountdown))}...`;
+          this._bannerTimer = 0.3;
+          if (this._bridgeCountdown <= 0) {
+            this.bridgeStarted = true;
+            this._bridgePhase = 'playing';
+            this._bannerText = 'GO!';
+            this._bannerTimer = 2;
+            const sp = this._spawnFor(this.localTeam);
+            this._teleportPlayer(sp.pos, sp.yaw);
+            try { if (this.player) this.player.fly = false; } catch {}
+          }
+        }
+        if (!this.bridgeStarted) {
+          _bridgeWaiting = true;
+          try { if (this.player) this.player.fly = false; } catch {}
+          // Stay inside the glass room (can walk around in it); only
+          // teleport back if somehow outside its bounds.
+          const room = this._waitingRoomFor(this.localTeam);
+          const pp = this._playerRawPos();
+          const outside = !pp || pp.x < room.minX || pp.x > room.maxX ||
+            pp.z < room.minZ || pp.z > room.maxZ || pp.y < 45.2 || pp.y > 49.2;
+          if (outside) { this._teleportPlayer(room.pos, room.yaw); this._zeroVel(); }
+        }
+      } else if (this._pointCountdown > 0) {
+        // 5s countdown after each point, held at spawns.
+        this._pointCountdown -= dt;
+        this._bannerText = this._pointCountdown > 0
+          ? `Next point in ${Math.max(1, Math.ceil(this._pointCountdown))}...`
+          : 'GO!';
+        this._bannerTimer = this._pointCountdown > 0 ? 0.3 : 2;
+        _bridgeWaiting = true;
+        const sp = this._spawnFor(this.localTeam);
+        const pp2 = this._playerRawPos();
+        if (!pp2 || Math.abs(pp2.x - sp.pos.x) > 0.6 || Math.abs(pp2.z - sp.pos.z) > 0.6 || Math.abs(pp2.y - sp.pos.y) > 1.5) {
+          this._teleportPlayer(sp.pos, sp.yaw);
+        }
+        try { if (this.player) this.player.fly = true; } catch {}
+        this._zeroVel();
+        if (this._pointCountdown <= 0) {
           try { if (this.player) this.player.fly = false; } catch {}
           _bridgeWaiting = false;
         }
-      } else {
-        this._bannerText = !connected ? 'Bridges connecting…' : 'Waiting for opponent… (1/2)';
-        this._bannerTimer = 0.3;
-        _bridgeWaiting = true;
-      }
-      if (_bridgeWaiting) {
-        const sp = this._spawnFor(this.localTeam);
-        this._teleportPlayer(sp.pos, sp.yaw);
-        try { if (this.player) this.player.fly = true; } catch {}
-        this._zeroVel();
       }
     }
 
@@ -1090,7 +1183,7 @@ export class GameModes {
       try { if (this.player) this.player.fly = true; } catch {}
       this._zeroVel();
       if (this.respawnTimer <= 0) this.respawnLocal();
-    } else if (!this.eliminated && this.health > 0) {
+    } else if (!this.eliminated && !this.spectator && this.health > 0) {
       const pp = this._playerPosVec();
       if (pp.y < 38) this.die('void');
     }

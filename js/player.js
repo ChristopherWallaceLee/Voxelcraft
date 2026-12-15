@@ -124,8 +124,11 @@ export class Player {
     else speed = 5.2;
 
     if (this.onGround || this.fly) {
-      this.vel.x = wx * speed;
-      this.vel.z = wz * speed;
+      // Accelerate toward the target speed instead of snapping to it, so
+      // walking/sprinting ramps up (and stopping takes a beat) like Minecraft.
+      const t = 1 - Math.exp(-(this.fly ? 14 : 9.5) * dt);
+      this.vel.x += (wx * speed - this.vel.x) * t;
+      this.vel.z += (wz * speed - this.vel.z) * t;
     } else {
       const t = 1 - Math.exp(-ACCEL * dt);
       this.vel.x += (wx * speed - this.vel.x) * t;
@@ -137,7 +140,7 @@ export class Player {
     if (this.kbX || this.kbZ) {
       this.vel.x += this.kbX;
       this.vel.z += this.kbZ;
-      const decay = Math.exp(-(this.onGround ? 9 : 2.2) * dt);
+      const decay = Math.exp(-(this.onGround ? 9 : 4.0) * dt); // air friction on KB
       this.kbX *= decay;
       this.kbZ *= decay;
     }
