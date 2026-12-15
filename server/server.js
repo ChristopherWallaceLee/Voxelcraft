@@ -102,12 +102,12 @@ wss.on('connection', (ws) => {
       const { x, y, z, yaw, pitch } = msg;
       if (![x, y, z, yaw, pitch].every(finite)) return;
       if (Math.abs(x) > 200 || Math.abs(y) > 200 || Math.abs(z) > 200) return;
-      me.pos = { x, y, z, yaw, pitch: pitch || 0, fly: !!msg.fly };
+      me.pos = { x, y, z, yaw, pitch: pitch || 0, fly: !!msg.fly, crouch: !!msg.crouch };
       broadcast({ t: 'pos', id: me.id, ...me.pos }, ws);
     } else if (msg.t === 'edit') {
       const { x, y, z, id } = msg;
       if (![x, y, z, id].every(Number.isInteger)) return;
-      if (id < 0 || id > 255 || x < 0 || x > 159 || z < 0 || z > 159 || y < 0 || y > 63) return;
+      if (id < 0 || id > 255 || x < 0 || x > 159 || z < 0 || z > 159 || y < 0 || y > 79) return; // world height 80
       const key = `${x},${y},${z}`;
       edits.delete(key); // re-insert to refresh FIFO order
       edits.set(key, { x, y, z, id });

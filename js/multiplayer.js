@@ -150,6 +150,7 @@ export class Multiplayer {
         if (p) {
           p.target.set(msg.x, msg.y, msg.z);
           p.yaw = msg.yaw || 0;
+          p.crouch = !!msg.crouch;
         }
       } else if (msg.t === 'edit') {
         this.onRemoteEdit?.(msg.x, msg.y, msg.z, msg.id);
@@ -199,9 +200,9 @@ export class Multiplayer {
     for (const p of list || []) this._addPlayer(p.id, p.name, p.pos);
   }
 
-  sendPos(pos, yaw, pitch, fly) {
+  sendPos(pos, yaw, pitch, fly, crouch) {
     if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-    this.ws.send(JSON.stringify({ t: 'pos', x: pos.x, y: pos.y, z: pos.z, yaw, pitch, fly: !!fly }));
+    this.ws.send(JSON.stringify({ t: 'pos', x: pos.x, y: pos.y, z: pos.z, yaw, pitch, fly: !!fly, crouch: !!crouch }));
   }
 
   sendChat(text) {

@@ -788,7 +788,7 @@ function animate() {
     mpPosTimer -= dt;
     if (mpPosTimer <= 0) {
       mpPosTimer = 0.1;
-      mp.sendPos(player.pos, player.yaw, player.pitch, player.fly);
+      mp.sendPos(player.pos, player.yaw, player.pitch, player.fly, player.crouching);
     }
   }
 

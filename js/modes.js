@@ -216,8 +216,8 @@ export class GameModes {
     return t ? { x: t.ix - 5, y: 43, z: t.iz - 5 } : null;
   }
   _portalZone(defTeam) {
-    if (defTeam === 1) { const s = this.eastShift || 0; return { minX: 125 - s, maxX: 128 - s, minY: 38, maxY: 44, minZ: 79, maxZ: 81, center: new THREE.Vector3(126.5 - s, 42, 80.5) }; }
-    return { minX: 32, maxX: 35, minY: 38, maxY: 44, minZ: 79, maxZ: 81, center: new THREE.Vector3(33, 42, 80.5) };
+    if (defTeam === 1) { const s = this.eastShift || 0; return { minX: 131 - s, maxX: 134 - s, minY: 38, maxY: 44, minZ: 79, maxZ: 81, center: new THREE.Vector3(132.5 - s, 42, 80.5) }; }
+    return { minX: 26, maxX: 29, minY: 38, maxY: 44, minZ: 79, maxZ: 81, center: new THREE.Vector3(27, 42, 80.5) };
   }
   _botGroundY(x, z) {
     const w = this.world;
@@ -301,7 +301,7 @@ export class GameModes {
   _buildBridge() {
     this._clearWorld();
     const shift = this.eastShift || 0;
-    const islands = [[32, 44], [116 - shift, 128 - shift]]; // shortened islands (13 long)
+    const islands = [[26, 44], [116 - shift, 134 - shift]]; // extended islands, goals farther apart
     for (const [x0, x1] of islands) {
       for (let x = x0; x <= x1; x++) for (let z = 73; z <= 87; z++) {
         this._set(x, 42, z, BLOCK.GRASS);
@@ -320,32 +320,43 @@ export class GameModes {
         this._set(x, 40, z, BLOCK.PORTAL);
       }
     };
-    digPit(32);
-    digPit(126 - shift);
-    this._portalFrame(33);
-    this._portalFrame(127 - shift);
-    // Hills over both goals (goal pits stay exactly where they are): a dirt
-    // mound with a grass cap covering each pit, with TWO doorways in the
-    // front wall — one on the left side, one on the right — leading into
-    // the chamber over the pit so you can drop in and touch the portal.
+    digPit(26);
+    digPit(132 - shift);
+    this._portalFrame(27);
+    this._portalFrame(133 - shift);
+    // Big hills over both goals, pushed forward toward the bridge: dirt/
+    // stone/grass-decorated mounds covering each pit, with TWO doorways in
+    // the front wall — one on the left side, one on the right — leading
+    // into the chamber over the pit so you can drop in and touch the portal.
+    // A cobblestone line sits on the ground 1 block in front of the entrances.
+    const wallMat = (x, y, z) => {
+      const h = (x * 31 + z * 17 + y * 13) % 5;
+      return h === 0 ? BLOCK.STONE : h === 1 ? BLOCK.GRASS : BLOCK.DIRT;
+    };
     const buildHill = (hx0, hx1, frontX) => {
-      const hz0 = 76, hz1 = 84;
+      const hz0 = 74, hz1 = 86;
       for (let x = hx0; x <= hx1; x++) for (let z = hz0; z <= hz1; z++) {
-        this._set(x, 45, z, BLOCK.DIRT); // roof
+        this._set(x, 46, z, (x + z) % 4 === 0 ? BLOCK.STONE : BLOCK.DIRT); // roof
         const edge = (x === hx0 || x === hx1 || z === hz0 || z === hz1);
-        this._set(x, 43, z, edge ? BLOCK.DIRT : BLOCK.AIR);
-        this._set(x, 44, z, edge ? BLOCK.DIRT : BLOCK.AIR);
+        this._set(x, 43, z, edge ? wallMat(x, 43, z) : BLOCK.AIR);
+        this._set(x, 44, z, edge ? wallMat(x, 44, z) : BLOCK.AIR);
+        this._set(x, 45, z, edge ? wallMat(x, 45, z) : BLOCK.AIR);
       }
+      // Grass-and-stone checkerboard cap (the decorated hill top).
       for (let x = hx0 + 1; x <= hx1 - 1; x++) for (let z = hz0 + 1; z <= hz1 - 1; z++)
-        this._set(x, 46, z, BLOCK.GRASS); // grassy hill top
+        this._set(x, 47, z, (x + z) % 2 === 0 ? BLOCK.GRASS : BLOCK.STONE);
       // Doors: left (z77-78) and right (z82-83) openings in the front wall.
       for (const dz of [77, 78, 82, 83]) {
         this._set(frontX, 43, dz, BLOCK.AIR);
         this._set(frontX, 44, dz, BLOCK.AIR);
       }
+      // Block-placement line: cobblestone strip on the ground 1 block in
+      // front of the entrances, spanning the hill's front width.
+      const lineX = frontX === hx1 ? frontX + 1 : frontX - 1;
+      for (let z = hz0; z <= hz1; z++) this._set(lineX, 42, z, BLOCK.COBBLESTONE);
     };
-    buildHill(32, 36, 36);                    // west goal hill (front faces bridge, +x)
-    buildHill(124 - shift, 128 - shift, 124 - shift); // east goal hill (front faces bridge, -x)
+    buildHill(26, 38, 38);                            // west goal hill (front faces bridge, +x)
+    buildHill(122 - shift, 134 - shift, 122 - shift); // east goal hill (front faces bridge, -x)
     // Prebuilt bridge halves on a stone causeway extending 6 blocks below
     // deck level: west half red wool, east half purple wool. The east side
     // slides west until the two halves touch (see _shiftEastIsland).
@@ -767,9 +778,9 @@ export class GameModes {
   // ---- combat / death --------------------------------------------------------------
   // Ray vs the character's real hitbox (0.6 wide x 1.8 tall, feet at pos):
   // returns the entry distance along the ray, or null on a miss.
-  _rayHitbox(origin, dir, feet, reach = 4) {
+  _rayHitbox(origin, dir, feet, reach = 4, height = 1.8) {
     const min = [feet.x - 0.3, feet.y, feet.z - 0.3];
-    const max = [feet.x + 0.3, feet.y + 1.8, feet.z + 0.3];
+    const max = [feet.x + 0.3, feet.y + (height || 1.8), feet.z + 0.3];
     const o = [origin.x, origin.y, origin.z];
     const d = [dir.x, dir.y, dir.z];
     let tmin = 0, tmax = reach;
@@ -830,7 +841,7 @@ export class GameModes {
       const tAlong = tv ? (tv.x * fwd.x + tv.z * fwd.z) : 0;
       const closing = Math.max(-100, Math.min(100, aAlong - tAlong));
       const reach = 3 + 0.001 * closing;
-      const t = this._rayHitbox(eye, fwd, cand.pos, reach);
+      const t = this._rayHitbox(eye, fwd, cand.pos, reach, cand.height);
       if (t !== null && t < bestDist) { best = cand; bestDist = t; }
     };
     for (const bot of this.bots) {
@@ -1069,7 +1080,7 @@ export class GameModes {
       if (team === this.localTeam) continue;
       const pos = this._entryPos(entry);
       if (!pos) continue;
-      out.push({ type: 'remote', id, pos, entry });
+      out.push({ type: 'remote', id, pos, entry, height: entry.crouch ? 1.5 : 1.8 });
     }
     return out;
   }
@@ -1246,7 +1257,7 @@ export class GameModes {
     // You must actually TOUCH a portal block in the enemy pit (the portal
     // floor cells) — merely being in the pit area scores nothing.
     const defTeam = 1 - this.localTeam;
-    const pitX0 = defTeam === 1 ? 126 - (this.eastShift || 0) : 32;
+    const pitX0 = defTeam === 1 ? 132 - (this.eastShift || 0) : 26;
     const p = this._playerPosVec();
     let touching = false;
     try {

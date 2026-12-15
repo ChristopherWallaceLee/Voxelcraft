@@ -79,6 +79,25 @@ export class Player {
     this.kbX = 0; this.kbZ = 0; this._lastKbX = 0; this._lastKbZ = 0;
   }
 
+  // Crouching shrinks the hitbox to 1.5 high (standing: 1.8). Standing back
+  // up is refused while the headroom strip is blocked.
+  _effHeight() {
+    const want = (this.crouching && !this.fly) ? 1.5 : PLAYER_HEIGHT;
+    if (want <= 1.5) return want;
+    try {
+      const hy = Math.floor(this.pos.y + 1.55);
+      const pts = [
+        [this.pos.x, this.pos.z], [this.pos.x - 0.3, this.pos.z - 0.3],
+        [this.pos.x + 0.3, this.pos.z - 0.3], [this.pos.x - 0.3, this.pos.z + 0.3],
+        [this.pos.x + 0.3, this.pos.z + 0.3],
+      ];
+      for (const [px, pz] of pts) {
+        if (this.world.isSolid(Math.floor(px), hy, Math.floor(pz))) return 1.5;
+      }
+    } catch {}
+    return want;
+  }
+
   // Jump-placed block below the player: passed through while rising, solid
   // once losing elevation (vel.y <= 0) so you land/jump on it on the way down.
   setPhaseBlock(x, y, z) { this._phaseBlock = { x, y, z }; }
@@ -137,6 +156,7 @@ export class Player {
     const space = this.keys.has('Space');
     const grounded = this.onGround;
     this.crouching = shift && !this.fly;
+    this._height = this._effHeight(); // crouch hitbox height this step
     // Sprint only while actually moving forward (MC rule); F toggles it.
     // Drawing a bow slows you to crouch speed and cancels sprint.
     this.sprinting = !!(this.sprintOn && this.keys.has('KeyW') && !shift && !this.fly && !this.bowSlow);
@@ -249,7 +269,7 @@ export class Player {
       const x0 = Math.floor(this.pos.x - PLAYER_HALF);
       const x1 = Math.floor(this.pos.x + PLAYER_HALF);
       const y0 = Math.floor(this.pos.y);
-      const y1 = Math.floor(this.pos.y + PLAYER_HEIGHT);
+      const y1 = Math.floor(this.pos.y + (this._height || PLAYER_HEIGHT));
       const z0 = Math.floor(this.pos.z - PLAYER_HALF);
       const z1 = Math.floor(this.pos.z + PLAYER_HALF);
 
@@ -273,7 +293,7 @@ export class Player {
 
       if (hit) {
         if (this.vel[a] > 0) {
-          this.pos[a] = min - (a === 'y' ? PLAYER_HEIGHT : PLAYER_HALF) - 0.001;
+          this.pos[a] = min - (a === 'y' ? (this._height || PLAYER_HEIGHT) : PLAYER_HALF) - 0.001;
         } else {
           if (a === 'y') { this.pos.y = max; this.onGround = true; this._jumpRising = false; }
           else this.pos[a] = max + PLAYER_HALF + 0.001;
@@ -314,7 +334,7 @@ export class Player {
   intersectsBlock(x, y, z) {
     return (
       x < this.pos.x + PLAYER_HALF && x + 1 > this.pos.x - PLAYER_HALF &&
-      y < this.pos.y + PLAYER_HEIGHT && y + 1 > this.pos.y &&
+      y < this.pos.y + (this._height || PLAYER_HEIGHT) && y + 1 > this.pos.y &&
       z < this.pos.z + PLAYER_HALF && z + 1 > this.pos.z - PLAYER_HALF
     );
   }
