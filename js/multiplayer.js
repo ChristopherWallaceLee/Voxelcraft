@@ -61,7 +61,14 @@ function makeAvatar(id, name) {
   );
   head.position.y = 1.7;
 
-  group.add(legs, torso, head, makeNameSprite(name));
+  // Visible hitbox: exactly the 0.6 x 1.8 box used for hit detection.
+  const hitbox = new THREE.LineSegments(
+    new THREE.EdgesGeometry(new THREE.BoxGeometry(0.6, 1.8, 0.6)),
+    new THREE.LineBasicMaterial({ color: 0xff4444, transparent: true, opacity: 0.75 })
+  );
+  hitbox.position.y = 0.9;
+
+  group.add(legs, torso, head, hitbox, makeNameSprite(name));
   group.position.set(48.5, 30, 48.5);
   return group;
 }

@@ -9,7 +9,7 @@ import { BLOCK, BLOCK_DEFS, DIRS } from './blocks.js';
 import { getTileUV, createAtlasTexture } from './textures.js';
 
 export const WORLD_X = 160;
-export const WORLD_Y = 64;
+export const WORLD_Y = 80;
 export const WORLD_Z = 160;
 export const WATER_LEVEL = 17;
 

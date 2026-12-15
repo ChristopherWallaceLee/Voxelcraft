@@ -127,6 +127,7 @@ export class GameModes {
     if (!v) return;
     try { if (typeof v.set === 'function') v.set(0, 0, 0); } catch {}
     try { v.x = 0; v.y = 0; v.z = 0; } catch {}
+    try { if (typeof this.player.clearKnockback === 'function') this.player.clearKnockback(); } catch {}
   }
   _teleportPlayer(pos, yaw) {
     const p = this.player;
@@ -176,7 +177,7 @@ export class GameModes {
     const r = this._waitingRooms && this._waitingRooms[team];
     if (r) return r;
     const sp = this._spawnFor(team);
-    return { pos: new THREE.Vector3(sp.pos.x, 46, sp.pos.z), yaw: sp.yaw, minX: sp.pos.x - 2, maxX: sp.pos.x + 2, minZ: 77.5, maxZ: 84.5 };
+    return { pos: new THREE.Vector3(80.5, 73, 80.5), yaw: sp.yaw, minX: 72.5, maxX: 89.5, minZ: 74.5, maxZ: 87.5 };
   }
   _bedPos(team) {
     const t = BEDWARS_TEAMS[team];
@@ -301,31 +302,28 @@ export class GameModes {
     };
     for (let x = 44; x <= 59; x++) segment(x, BLOCK.WOOL_RED);
     for (let x = 101 - shift; x <= 116 - shift; x++) segment(x, BLOCK.WOOL_PURPLE);
-    // See-through glass waiting rooms floating above each island's front
-    // edge: players wait inside until the opponent joins and the countdown
-    // finishes, then teleport down to their spawn. Built AFTER the segment
-    // column-clearing so the bridge-side walls/floor stay intact.
+    // One shared see-through glass room for BOTH players, floating 30 blocks
+    // above the bridge deck (deck y42, room floor y72) over the bridge
+    // centre. Players wait inside together until the opponent joins and the
+    // countdown finishes, then teleport down to their spawns. Built AFTER
+    // the segment column-clearing so walls/floor stay intact.
     this._waitingRooms = {};
-    const buildRoom = (team, x0) => {
-      const z0 = 77, z1 = 84, x1 = x0 + 5;
-      for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) {
-        this._set(x, 45, z, BLOCK.GLASS); // floor
-        this._set(x, 49, z, BLOCK.GLASS); // ceiling
+    {
+      const rx0 = 72, rx1 = 89, rz0 = 74, rz1 = 87;
+      for (let x = rx0; x <= rx1; x++) for (let z = rz0; z <= rz1; z++) {
+        this._set(x, 72, z, BLOCK.GLASS); // floor (30 above deck y42)
+        this._set(x, 76, z, BLOCK.GLASS); // ceiling
       }
-      for (let y = 46; y <= 48; y++) {
-        for (let x = x0; x <= x1; x++) { this._set(x, y, z0, BLOCK.GLASS); this._set(x, y, z1, BLOCK.GLASS); }
-        for (let z = z0; z <= z1; z++) { this._set(x0, y, z, BLOCK.GLASS); this._set(x1, y, z, BLOCK.GLASS); }
+      for (let y = 73; y <= 75; y++) {
+        for (let x = rx0; x <= rx1; x++) { this._set(x, y, rz0, BLOCK.GLASS); this._set(x, y, rz1, BLOCK.GLASS); }
+        for (let z = rz0; z <= rz1; z++) { this._set(rx0, y, z, BLOCK.GLASS); this._set(rx1, y, z, BLOCK.GLASS); }
       }
-      for (let x = x0 + 1; x < x1; x++) for (let z = z0 + 1; z < z1; z++)
-        for (let y = 46; y <= 48; y++) this._set(x, y, z, BLOCK.AIR);
-      this._waitingRooms[team] = {
-        minX: x0 + 0.5, maxX: x1 + 0.5, minZ: z0 + 0.5, maxZ: z1 + 0.5,
-        pos: new THREE.Vector3(x0 + 3, 46, 80.5),
-        yaw: team === 1 ? Math.PI / 2 : -Math.PI / 2,
-      };
-    };
-    buildRoom(0, 39);
-    buildRoom(1, 116 - shift);
+      for (let x = rx0 + 1; x < rx1; x++) for (let z = rz0 + 1; z < rz1; z++)
+        for (let y = 73; y <= 75; y++) this._set(x, y, z, BLOCK.AIR);
+      const bounds = { minX: rx0 + 0.5, maxX: rx1 + 0.5, minZ: rz0 + 0.5, maxZ: rz1 + 0.5 };
+      this._waitingRooms[0] = { ...bounds, pos: new THREE.Vector3(76.5, 73, 80.5), yaw: -Math.PI / 2 };
+      this._waitingRooms[1] = { ...bounds, pos: new THREE.Vector3(83.5, 73, 80.5), yaw: Math.PI / 2 };
+    }
   }
 
   // ---- lifecycle -------------------------------------------------------------
@@ -375,8 +373,8 @@ export class GameModes {
     this.active = true;
     if (this.mode === 'bridge') this._buildBridge(); else this._buildBedWars();
     if (this.mode === 'bridge' && this.spectator) {
-      // Late joiner: free-fly spectate from above the middle of the bridge.
-      this._teleportPlayer(new THREE.Vector3(80.5, 54, 80.5), 0);
+      // Late joiner: free-fly spectate above the glass room / bridge.
+      this._teleportPlayer(new THREE.Vector3(80.5, 78, 80.5), 0);
       try { if (this.player) this.player.fly = true; } catch {}
     } else if (this.mode === 'bridge') {
       // Start inside the see-through glass waiting room above the island.
@@ -583,6 +581,13 @@ export class GameModes {
           const leg = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.45, 0.3), new THREE.MeshBasicMaterial({ color: 0x334155 }));
           leg.position.set(sx, 0.22, 0); group.add(leg);
         }
+        // Visible hitbox: exactly the 0.6 x 1.8 box used for hit detection.
+        const hb = new THREE.LineSegments(
+          new THREE.EdgesGeometry(new THREE.BoxGeometry(0.6, 1.8, 0.6)),
+          new THREE.LineBasicMaterial({ color: 0xff4444, transparent: true, opacity: 0.75 })
+        );
+        hb.position.set(0, 0.9, 0);
+        group.add(hb);
       } catch {}
       try { group.position.copy(pos); } catch {}
       try { if (this.scene) this.scene.add(group); } catch {}
@@ -681,11 +686,43 @@ export class GameModes {
   }
 
   // ---- combat / death --------------------------------------------------------------
+  // Ray vs the character's real hitbox (0.6 wide x 1.8 tall, feet at pos):
+  // returns the entry distance along the ray, or null on a miss.
+  _rayHitbox(origin, dir, feet, reach = 4) {
+    const min = [feet.x - 0.3, feet.y, feet.z - 0.3];
+    const max = [feet.x + 0.3, feet.y + 1.8, feet.z + 0.3];
+    const o = [origin.x, origin.y, origin.z];
+    const d = [dir.x, dir.y, dir.z];
+    let tmin = 0, tmax = reach;
+    for (let i = 0; i < 3; i++) {
+      if (Math.abs(d[i]) < 1e-8) {
+        if (o[i] < min[i] || o[i] > max[i]) return null;
+      } else {
+        let t1 = (min[i] - o[i]) / d[i];
+        let t2 = (max[i] - o[i]) / d[i];
+        if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+        tmin = Math.max(tmin, t1);
+        tmax = Math.min(tmax, t2);
+        if (tmin > tmax) return null;
+      }
+    }
+    return tmin;
+  }
+  _consumeSprint() {
+    try {
+      if (this.player) {
+        this.player.sprintOn = false;
+        this.player.sprinting = false;
+        this.player._sprintConsumedByHit = true; // W re-press re-arms sprint
+      }
+    } catch {}
+  }
   onAttack() {
     if (!this.active || this.ended || this.eliminated || this.spectator || this.respawnTimer > 0 || this.health <= 0) return false;
     if (this.mode === 'bridge' && (!this.bridgeStarted || (this._pointCountdown || 0) > 0)) return false;
     const pp = this._playerPosVec();
-    const eye = pp.clone(); eye.y += 1;
+    const eye = pp.clone();
+    eye.y += (this.player && this.player.crouching && !this.player.fly) ? 1.27 : 1.62;
     const fwd = this._forward();
     const baseDmg = this.attackDamage || 4;
     // Critical hit: attacker is airborne and falling (MC rule) -> x1.5 damage.
@@ -700,15 +737,10 @@ export class GameModes {
     }
     let best = null, bestDist = Infinity;
     const consider = (cand) => {
-      const centre = cand.pos.clone(); centre.y += 1;
-      const dist = centre.distanceTo(eye);
-      if (dist >= 4.5 || dist >= bestDist) return;
-      let dot = 1;
-      if (dist > 0.4) {
-        const to = centre.clone().sub(eye).normalize();
-        dot = to.dot(fwd);
-      }
-      if (dot > 0.5) { best = cand; bestDist = dist; }
+      // Accurate: the crosshair ray must pass through the character's
+      // 0.6 x 1.8 hitbox (reach 4 blocks from the eye).
+      const t = this._rayHitbox(eye, fwd, cand.pos, 4);
+      if (t !== null && t < bestDist) { best = cand; bestDist = t; }
     };
     for (const bot of this.bots) {
       if (bot.team === this.localTeam || bot.respawn > 0 || bot.hp <= 0) continue;
@@ -726,19 +758,21 @@ export class GameModes {
       try {
         const dx = bot.pos.x - pp.x, dz = bot.pos.z - pp.z;
         const len = Math.hypot(dx, dz) || 1;
-        const bp = sprinting ? 11 : 8; // with air friction: ~2 blocks walking, ~2.5 sprinting
-        bot.vel.x = (dx / len) * bp; bot.vel.z = (dz / len) * bp; bot.vel.y = 4.0;
+        const bp = sprinting ? 13 : 9; // walking ~2 blocks back, sprint ~3
+        bot.vel.x = (dx / len) * bp; bot.vel.z = (dz / len) * bp;
+        bot.vel.y = sprinting ? 7.1 : 5.9; // ~1.0 / ~0.7 blocks up
       } catch {}
       if (bot.hp <= 0) this._killBot(bot, 'combat');
-      // Sprint bonus is first-hit only: landing a sprint hit consumes sprint.
-      if (sprinting && this.player) { this.player.sprintOn = false; this.player.sprinting = false; }
+      // Sprint bonus is first-hit only: landing a sprint hit consumes sprint
+      // (re-press W or F to sprint again for another boosted hit).
+      if (sprinting) this._consumeSprint();
       return true;
     }
     this._send('hit', {
       targetId: best.id, dmg, fromTeam: this.localTeam, sprint: sprinting, crit,
       fx: pp.x, fy: pp.y, fz: pp.z,
     });
-    if (sprinting && this.player) { this.player.sprintOn = false; this.player.sprinting = false; }
+    if (sprinting) this._consumeSprint();
     return true;
   }
   _remoteCandidates() {
@@ -794,19 +828,20 @@ export class GameModes {
       let dz = pp.z - (fromPos && Number.isFinite(fromPos.z) ? fromPos.z : pp.z);
       const len = Math.hypot(dx, dz);
       if (len > 0.001) { dx /= len; dz /= len; } else { dx = 0; dz = 0; }
-      // Knockback with air friction (KB decays at 4/s airborne in player.js):
-      // ~2 blocks back on a walking hit, ~2.5 on a sprint hit (crits: x1.5
-      // damage already in `amount`, walking-distance knockback). Decaying KB
-      // velocity so ground movement doesn't overwrite it next tick.
-      const power = fromPos && fromPos.sprint && !fromPos.crit ? 11 : 8;
+      // Exact knockback: walking hit = 2 blocks back, 0.7 up (power 9,
+      // vy 5.9); sprint first hit = 3 blocks back, 1.0 up (power 13, vy 7.1).
+      // Crits (x1.5 damage in `amount`) use walking knockback. KB decays
+      // 4/s in air / 9/s on ground in player.js, giving those distances.
+      const sprintKb = fromPos && fromPos.sprint && !fromPos.crit;
+      const power = sprintKb ? 13 : 9;
       if (this.player && typeof this.player.applyKnockback === 'function') {
-        this.player.applyKnockback(dx, dz, power, 4.0);
+        this.player.applyKnockback(dx, dz, power, sprintKb ? 7.1 : 5.9);
       } else {
         const vel = this.player && this.player.vel;
         if (vel) {
           if (typeof vel.x === 'number') vel.x += dx * power;
           if (typeof vel.z === 'number') vel.z += dz * power;
-          vel.y = Math.max(vel.y || 0, 4.0);
+          vel.y = Math.max(vel.y || 0, sprintKb ? 7.1 : 5.9);
         }
       }
     } catch {}
@@ -1150,7 +1185,7 @@ export class GameModes {
           const room = this._waitingRoomFor(this.localTeam);
           const pp = this._playerRawPos();
           const outside = !pp || pp.x < room.minX || pp.x > room.maxX ||
-            pp.z < room.minZ || pp.z > room.maxZ || pp.y < 45.2 || pp.y > 49.2;
+            pp.z < room.minZ || pp.z > room.maxZ || pp.y < 72.2 || pp.y > 75.8;
           if (outside) { this._teleportPlayer(room.pos, room.yaw); this._zeroVel(); }
         }
       } else if (this._pointCountdown > 0) {

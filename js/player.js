@@ -37,6 +37,12 @@ export class Player {
       if (typeof document !== 'undefined' && !document.getElementById('inventory')?.classList.contains('hidden')) return;
       this.keys.add(e.code);
       if (e.code === 'KeyF' && !e.repeat) this.sprintOn = !this.sprintOn; // F toggles sprint
+      // After a sprint hit consumes sprint, releasing and pressing W again
+      // re-arms sprint for another sprint-knockback hit.
+      if (e.code === 'KeyW' && !e.repeat && this._sprintConsumedByHit) {
+        this._sprintConsumedByHit = false;
+        this.sprintOn = true;
+      }
     };
     this._onKeyUp = (e) => this.keys.delete(e.code);
     this._onMouseMove = (e) => {
@@ -59,12 +65,16 @@ export class Player {
     const iz = Math.max(0, Math.min(WORLD_Z - 1, Math.floor(cz)));
     this.pos.set(ix + 0.5, this.world.heightAt(ix, iz) + 1.01, iz + 0.5);
     this.vel.set(0, 0, 0);
-    this.kbX = 0; this.kbZ = 0;
+    this.kbX = 0; this.kbZ = 0; this._lastKbX = 0; this._lastKbZ = 0;
   }
 
   // Minecraft-style knockback: horizontal impulse (blocks/sec) that decays
   // in _step on top of movement, plus a vertical pop.
-  applyKnockback(dx, dz, power = 8, vy = 5.5) {
+  clearKnockback() {
+    this.kbX = 0; this.kbZ = 0; this._lastKbX = 0; this._lastKbZ = 0;
+  }
+
+  applyKnockback(dx, dz, power = 9, vy = 5.9) {
     const len = Math.hypot(dx, dz) || 1;
     this.kbX = (dx / len) * power;
     this.kbZ = (dz / len) * power;
@@ -123,6 +133,13 @@ export class Player {
     else if (this.sprinting) speed = 7.6;
     else speed = 5.2;
 
+    // Remove last substep's knockback from velocity before movement blending,
+    // otherwise the acceleration lerp carries KB forward and it double-counts
+    // (launches way too far). KB is re-added fresh below.
+    this.vel.x -= (this._lastKbX || 0);
+    this.vel.z -= (this._lastKbZ || 0);
+    this._lastKbX = 0; this._lastKbZ = 0;
+
     if (this.onGround || this.fly) {
       // Accelerate toward the target speed instead of snapping to it, so
       // walking/sprinting ramps up (and stopping takes a beat) like Minecraft.
@@ -140,6 +157,8 @@ export class Player {
     if (this.kbX || this.kbZ) {
       this.vel.x += this.kbX;
       this.vel.z += this.kbZ;
+      this._lastKbX = this.kbX;
+      this._lastKbZ = this.kbZ;
       const decay = Math.exp(-(this.onGround ? 9 : 4.0) * dt); // air friction on KB
       this.kbX *= decay;
       this.kbZ *= decay;
