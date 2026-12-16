@@ -363,10 +363,17 @@ export class GameModes {
         this._set(backX, 44, z, BLOCK.PLANKS);
         this._set(backX, 45, z, BLOCK.PLANKS);
       }
-      // Block-placement line: cobblestone strip on the ground 1 block in
-      // front of the entrances, spanning the hill's front width.
+      // Cobblestone line on the ground 1 block in front of the entrances,
+      // spanning the hill's front width. The line itself is also
+      // placement-protected (cells above it) so entrances can't be sealed.
       const lineX = frontX === hx1 ? frontX + 1 : frontX - 1;
-      for (let z = hz0; z <= hz1; z++) this._set(lineX, 42, z, BLOCK.COBBLESTONE);
+      for (let z = hz0; z <= hz1; z++) {
+        this._set(lineX, 42, z, BLOCK.COBBLESTONE);
+        if (this._noPlaceCells) {
+          this._noPlaceCells.add(`${lineX},43,${z}`);
+          this._noPlaceCells.add(`${lineX},44,${z}`);
+        }
+      }
     };
     buildHill(26, 38, 38, 26);                            // west goal hill (front faces bridge, +x)
     buildHill(122 - shift, 134 - shift, 122 - shift, 134 - shift); // east goal hill (front faces bridge, -x)
