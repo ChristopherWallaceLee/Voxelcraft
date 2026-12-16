@@ -12,8 +12,8 @@ const BEDWARS_TEAMS = [
   { name: 'Yellow', bed: BLOCK.BED_YELLOW, wool: BLOCK.WOOL_YELLOW, ix: 48, iz: 112, color: 0xe8c832 },
 ];
 const BRIDGE_TEAMS = [
-  { name: 'West', wool: BLOCK.WOOL_RED, color: 0xd63a2f },
-  { name: 'East', wool: BLOCK.WOOL_PURPLE, color: 0x8e44ad },
+  { name: 'Red', wool: BLOCK.WOOL_RED, color: 0xd63a2f },
+  { name: 'Blue', wool: BLOCK.WOOL_BLUE, color: 0x2f6fd0 },
 ];
 const PICKUP_COLORS = { iron: 0xd8d8d8, gold: 0xf7d038, diamond: 0x4fe3e0, emerald: 0x2ecc71 };
 const GEN_INTERVALS = { iron: 1.0, gold: 2.5, diamond: 4.0, emerald: 5.0 };
@@ -371,7 +371,7 @@ export class GameModes {
     buildHill(26, 38, 38, 26);                            // west goal hill (front faces bridge, +x)
     buildHill(122 - shift, 134 - shift, 122 - shift, 134 - shift); // east goal hill (front faces bridge, -x)
     // Prebuilt bridge halves on a stone causeway extending 6 blocks below
-    // deck level: west half red wool, east half purple wool. The east side
+    // deck level: red half red wool, blue half blue wool. The blue side
     // slides west until the two halves touch (see _shiftEastIsland).
     const segment = (x, woolId) => {
       this._set(x, 42, 80, woolId);
@@ -379,7 +379,7 @@ export class GameModes {
       this._clearColumn(x, 80, 43, 50);
     };
     for (let x = 44; x <= 59; x++) segment(x, BLOCK.WOOL_RED);
-    for (let x = 101 - shift; x <= 116 - shift; x++) segment(x, BLOCK.WOOL_PURPLE);
+    for (let x = 101 - shift; x <= 116 - shift; x++) segment(x, BLOCK.WOOL_BLUE);
     // One shared see-through glass room for BOTH players, floating 30 blocks
     // above the bridge deck (deck y42, room floor y72) over the bridge
     // centre. Players wait inside together until the opponent joins and the
