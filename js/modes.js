@@ -874,8 +874,8 @@ export class GameModes {
         const dx = bot.pos.x - pp.x, dz = bot.pos.z - pp.z;
         const len = Math.hypot(dx, dz) || 1;
         const bp = sprinting ? 16 : 11; // boosted KB: walking ~2.5 blocks back, sprint ~3.7
-        bot.vel.x = (dx / len) * bp; bot.vel.z = (dz / len) * bp;
-        bot.vel.y = sprinting ? 9.0 : 7.5; // ~1.1 / ~0.75 blocks up at g=36
+        bot.vel.x += (dx / len) * bp; bot.vel.z += (dz / len) * bp; // stackable
+        bot.vel.y = Math.max(bot.vel.y, sprinting ? 9.0 : 7.5); // ~1.1 / ~0.75 blocks up at g=36
       } catch {}
       if (bot.hp <= 0) this._killBot(bot, 'combat');
       // Sprint bonus is first-hit only: landing a sprint hit consumes sprint
@@ -887,6 +887,18 @@ export class GameModes {
       targetId: best.id, dmg, fromTeam: this.localTeam, sprint: sprinting, crit,
       fx: pp.x, fy: pp.y, fz: pp.z,
     });
+    // Instant visual feedback on YOUR screen: shove the victim's avatar so
+    // the hit reacts immediately instead of after the network round-trip.
+    try {
+      const e = best.entry;
+      if (e && e.group && e.group.position) {
+        const dx = best.pos.x - pp.x, dz = best.pos.z - pp.z;
+        const len = Math.hypot(dx, dz) || 1;
+        const sx = (dx / len) * 0.45, sz = (dz / len) * 0.45;
+        e.group.position.x += sx; e.group.position.y += 0.2; e.group.position.z += sz;
+        if (e.target) { e.target.x += sx; e.target.y += 0.2; e.target.z += sz; }
+      }
+    } catch {}
     if (sprinting) this._consumeSprint();
     return true;
   }
@@ -1016,7 +1028,7 @@ export class GameModes {
     bot.hp -= a.dmg;
     try {
       const len = Math.hypot(a.vel.x, a.vel.z) || 1;
-      bot.vel.x = (a.vel.x / len) * 11; bot.vel.z = (a.vel.z / len) * 11; bot.vel.y = 7.5; // same KB as a normal hit
+      bot.vel.x += (a.vel.x / len) * 11; bot.vel.z += (a.vel.z / len) * 11; bot.vel.y = Math.max(bot.vel.y, 7.5); // same KB as a normal hit, stackable
     } catch {}
     if (bot.hp <= 0) this._killBot(bot, 'arrow');
   }
@@ -1099,6 +1111,21 @@ export class GameModes {
   }
   _entryPos(entry) {
     if (!entry) return null;
+    // Prefer the latest received position (entry.target), extrapolated by
+    // the sender's estimated velocity — aiming at the lagged avatar mesh
+    // made remote hits/KB feel delayed. (~0.12s ahead, clamped.)
+    const t = entry.target;
+    if (t && Number.isFinite(t.x) && Number.isFinite(t.y) && Number.isFinite(t.z)) {
+      const v = new THREE.Vector3(t.x, t.y, t.z);
+      const vel = entry.vel;
+      if (vel && Number.isFinite(vel.x) && Number.isFinite(vel.y) && Number.isFinite(vel.z)) {
+        let ex = vel.x * 0.12, ey = vel.y * 0.12, ez = vel.z * 0.12;
+        const el = Math.hypot(ex, ey, ez);
+        if (el > 1.5) { const s = 1.5 / el; ex *= s; ey *= s; ez *= s; }
+        v.x += ex; v.y += ey; v.z += ez;
+      }
+      return v;
+    }
     const candidates = [
       entry.group && entry.group.position,
       entry.position,
@@ -1117,17 +1144,20 @@ export class GameModes {
     if (!this.active || this.ended || this.eliminated || this.respawnTimer > 0 || this.health <= 0) return false;
     const amount = Number(dmg) || 0;
     if (amount <= 0) return false;
-    // Hurt immunity (MC: 10 ticks = 0.5s) — prevents KB stacking/juggling.
-    if ((this._hurtCd || 0) > 0) return false;
-    this._hurtCd = 0.5;
-    // Absorption (golden apple) soaks damage before real health.
-    let remaining = amount;
-    if ((this.absorption || 0) > 0) {
-      const ab = Math.min(this.absorption, remaining);
-      this.absorption -= ab;
-      remaining -= ab;
+    // Hurt immunity (MC: 10 ticks = 0.5s) blocks DAMAGE, but knockback
+    // still lands and STACKS additively on top of KB already in flight.
+    const immune = (this._hurtCd || 0) > 0;
+    if (!immune) {
+      this._hurtCd = 0.5;
+      // Absorption (golden apple) soaks damage before real health.
+      let remaining = amount;
+      if ((this.absorption || 0) > 0) {
+        const ab = Math.min(this.absorption, remaining);
+        this.absorption -= ab;
+        remaining -= ab;
+      }
+      this.health = Math.max(0, this.health - remaining);
     }
-    this.health = Math.max(0, this.health - remaining);
     try {
       const pp = this._playerPosVec();
       let dx = pp.x - (fromPos && Number.isFinite(fromPos.x) ? fromPos.x : pp.x);

@@ -107,10 +107,11 @@ export class Player {
     return this.world.isSolid(bx, by, bz);
   }
 
-  applyKnockback(dx, dz, power = 9, vy = 5.9) {
+  applyKnockback(dx, dz, power = 11, vy = 7.5) {
     const len = Math.hypot(dx, dz) || 1;
-    this.kbX = (dx / len) * power;
-    this.kbZ = (dz / len) * power;
+    // Stackable: each hit ADDS to any knockback already in flight.
+    this.kbX += (dx / len) * power;
+    this.kbZ += (dz / len) * power;
     if (vy) this.vel.y = Math.max(this.vel.y, vy);
   }
 
@@ -241,11 +242,7 @@ export class Player {
       if (space && this.onGround) {
         this.vel.y = JUMP;
         this._jumpRising = true;
-        if (this.sprinting) {
-          // Sprint-jump boost: +0.2 blocks/tick along facing angle (=4 b/s)
-          this.vel.x += -sy * 4;
-          this.vel.z += -cy * 4;
-        }
+        // No jump boost: jumping does not add horizontal velocity.
       }
       this.onGround = false;
     }

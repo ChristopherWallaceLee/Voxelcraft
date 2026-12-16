@@ -825,7 +825,7 @@ function animate() {
     mp.update(dt);
     mpPosTimer -= dt;
     if (mpPosTimer <= 0) {
-      mpPosTimer = 0.1;
+      mpPosTimer = 0.033; // ~30 position updates/sec (was 10/sec: stale hitboxes felt delayed)
       mp.sendPos(player.pos, player.yaw, player.pitch, player.fly, player.crouching);
     }
   }

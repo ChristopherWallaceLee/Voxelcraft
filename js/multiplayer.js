@@ -154,6 +154,20 @@ export class Multiplayer {
       } else if (msg.t === 'pos') {
         const p = this.players.get(msg.id);
         if (p) {
+          // Estimate sender velocity (smoothed) for hitbox extrapolation.
+          const now = performance.now() / 1000;
+          if (p._lastPosT && p.vel && p.target) {
+            const dt = now - p._lastPosT;
+            if (dt > 0.001 && dt < 1) {
+              const ivx = (msg.x - p.target.x) / dt, ivy = (msg.y - p.target.y) / dt, ivz = (msg.z - p.target.z) / dt;
+              if (Math.hypot(ivx, ivy, ivz) < 40) {
+                p.vel.x += (ivx - p.vel.x) * 0.5;
+                p.vel.y += (ivy - p.vel.y) * 0.5;
+                p.vel.z += (ivz - p.vel.z) * 0.5;
+              }
+            }
+          }
+          p._lastPosT = now;
           p.target.set(msg.x, msg.y, msg.z);
           p.yaw = msg.yaw || 0;
           p.crouch = !!msg.crouch;
@@ -184,7 +198,8 @@ export class Multiplayer {
     const group = makeAvatar(id, name);
     if (pos) group.position.set(pos.x, pos.y, pos.z);
     this.scene.add(group);
-    this.players.set(id, { group, target: group.position.clone(), yaw: pos?.yaw || 0, name: name || `Player${id}` });
+    const target = group.position.clone();
+    this.players.set(id, { group, target, vel: target.clone().multiplyScalar(0), yaw: pos?.yaw || 0, name: name || `Player${id}` });
   }
 
   _removePlayer(id) {
@@ -240,7 +255,7 @@ export class Multiplayer {
   }
 
   update(dt) {
-    const k = 1 - Math.exp(-10 * dt);
+    const k = 1 - Math.exp(-18 * dt); // tighter tracking = less perceived hit lag
     for (const p of this.players.values()) {
       p.group.position.lerp(p.target, k);
       p.group.rotation.y = p.yaw;
