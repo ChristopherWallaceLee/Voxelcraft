@@ -181,8 +181,9 @@ export class GameModes {
         if (Number.isFinite(id)) slot = Math.max(0, Math.min(2, Math.floor((id - 1) / (this.teamCount || 2))));
       } catch {}
       const zo = (slot - 1) * 0.9;
-      if (team === 1) return { pos: new THREE.Vector3(117.5 - (this.eastShift || 0), 44, 80.5 + zo), yaw: Math.PI / 2 };
-      return { pos: new THREE.Vector3(42.5, 44, 80.5 + zo), yaw: -Math.PI / 2 };
+      // Spawn on top of the goal hill (grass cap at y47, feet at y48).
+      if (team === 1) return { pos: new THREE.Vector3(128 - (this.eastShift || 0), 48, 80.5 + zo), yaw: Math.PI / 2 };
+      return { pos: new THREE.Vector3(32, 48, 80.5 + zo), yaw: -Math.PI / 2 };
     }
     const t = BEDWARS_TEAMS[team] || BEDWARS_TEAMS[0];
     const dx = CX - t.ix, dz = CZ - t.iz;

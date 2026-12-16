@@ -795,7 +795,7 @@ function plainWoolPainter(color) {
   };
 }
 const drawWoolRed = plainWoolPainter('#be3326');
-const drawWoolBlue = woolPainter(['#2f5fd0', '#2a55c0', '#3a72e8', '#274fae', '#3568dd'], ['#1d3a85', '#21408f']);
+const drawWoolBlue = plainWoolPainter('#2f6fd0'); // plain solid blue (like red/purple)
 const drawWoolGreen = woolPainter(['#3c9a3c', '#348a34', '#48a848', '#2e7d2e', '#409e40'], ['#256b25', '#2a752a']);
 const drawWoolYellow = woolPainter(['#e8c832', '#d9b828', '#f2d24d', '#cfa820', '#eccd3c'], ['#b08e18', '#be9c1e']);
 const drawWoolWhite = woolPainter(['#ececec', '#e2e2e2', '#f4f4f4', '#dcdcdc', '#e8e8e8'], ['#c2c2c2', '#cbcbcb']);
