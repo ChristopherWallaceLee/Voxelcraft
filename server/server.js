@@ -19,7 +19,8 @@ const SEED = process.env.SEED && /^-?\d+$/.test(process.env.SEED)
 // Room settings: whitelist + join PIN (whitelist.json beside server.js,
 // or VOXELCRAFT_SETTINGS_FILE). The PIN code itself never leaves the server.
 const SETTINGS_FILE = process.env.VOXELCRAFT_SETTINGS_FILE || path.join(__dirname, 'whitelist.json');
-let settings = { whitelistEnabled: false, whitelist: [], pinEnabled: false, pinCode: '0000' };
+const DEFAULT_WHITELIST = ['getcookedlilboi', 'swiftguy2000', 'd.w.', 'badoopsssssssssssam', 'harryboi'];
+let settings = { whitelistEnabled: false, whitelist: [...DEFAULT_WHITELIST], pinEnabled: false, pinCode: '0000' };
 function normalizeName(n) { return String(n || '').trim().toLowerCase(); }
 function loadSettings() {
   try {
