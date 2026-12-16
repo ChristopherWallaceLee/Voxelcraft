@@ -242,7 +242,12 @@ export class Player {
       if (space && this.onGround) {
         this.vel.y = JUMP;
         this._jumpRising = true;
-        // No jump boost: jumping does not add horizontal velocity.
+        if (this.sprinting) {
+          // Slight sprint-jump boost only: +0.05 blocks/tick (1 b/s) along
+          // facing — a quarter of the full 1.8.9 +0.2 boost.
+          this.vel.x += -sy * 1.0;
+          this.vel.z += -cy * 1.0;
+        }
       }
       this.onGround = false;
     }
