@@ -341,8 +341,9 @@ export class GameModes {
       }
       for (let x = hx0 + 1; x <= hx1 - 1; x++) for (let z = hz0 + 1; z <= hz1 - 1; z++)
         this._set(x, 47, z, BLOCK.GRASS); // grassy hill top
-      // Doors: left (z77-78) and right (z82-83) openings in the front wall.
-      for (const dz of [77, 78, 82, 83]) {
+      // Doors: widely spaced openings in the front wall — far left (z75-76)
+      // and far right (z84-85), near the hill's front corners.
+      for (const dz of [75, 76, 84, 85]) {
         this._set(frontX, 43, dz, BLOCK.AIR);
         this._set(frontX, 44, dz, BLOCK.AIR);
       }
