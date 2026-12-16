@@ -799,8 +799,23 @@ $("#splash").textContent = splashTexts[Math.floor(Math.random() * splashTexts.le
 
 // ------------------------------------------------------------
 // 9. Main render loop
+let lastAnimateAt = performance.now();
+let lastWatchAt = performance.now();
+// Background tabs/windows get no requestAnimationFrame, which froze
+// Bridge-only timers (waiting-room countdown, point countdowns, respawns)
+// for a player testing with two tabs: they never left the queue. When rAF
+// stalls >300ms, drive game-mode updates from this interval instead.
+setInterval(() => {
+  const now = performance.now();
+  if (now - lastAnimateAt > 300 && gamemodes?.isActive()) {
+    const dtw = Math.min(1, Math.max(0.001, (now - lastWatchAt) / 1000)); // bg timers throttle to ~1s: keep real time
+    try { gamemodes.update(dtw); } catch {}
+  }
+  lastWatchAt = now;
+}, 100);
 function animate() {
   requestAnimationFrame(animate);
+  lastAnimateAt = performance.now();
 
   const dt = Math.min(clock.getDelta(), 0.1); // clamp delta
 
