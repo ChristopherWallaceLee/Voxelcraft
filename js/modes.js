@@ -298,7 +298,12 @@ export class GameModes {
   _portalFrame(x) {
     // No obsidian frame — the scoring pit itself is the goal.
   }
+  // Placement-protected cells (hill doorways): blocks can't be placed here.
+  canPlaceAt(x, y, z) {
+    return !(this._noPlaceCells && this._noPlaceCells.has(`${x},${y},${z}`));
+  }
   _buildBridge() {
+    this._noPlaceCells = new Set();
     this._clearWorld();
     const shift = this.eastShift || 0;
     const islands = [[26, 44], [116 - shift, 134 - shift]]; // extended islands, goals farther apart
@@ -342,10 +347,15 @@ export class GameModes {
       for (let x = hx0 + 1; x <= hx1 - 1; x++) for (let z = hz0 + 1; z <= hz1 - 1; z++)
         this._set(x, 47, z, BLOCK.GRASS); // grassy hill top
       // Doors: widely spaced openings in the front wall — far left (z75-76)
-      // and far right (z84-85), near the hill's front corners.
+      // and far right (z84-85), near the hill's front corners. These doorway
+      // cells are placement-protected: you can't seal them with blocks.
       for (const dz of [75, 76, 84, 85]) {
         this._set(frontX, 43, dz, BLOCK.AIR);
         this._set(frontX, 44, dz, BLOCK.AIR);
+        if (this._noPlaceCells) {
+          this._noPlaceCells.add(`${frontX},43,${dz}`);
+          this._noPlaceCells.add(`${frontX},44,${dz}`);
+        }
       }
       // Back board: plank panel on the inside of the back wall, behind the
       // portal pit, spanning the goal mouth (z78-82, two blocks tall).

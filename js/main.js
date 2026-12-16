@@ -341,6 +341,7 @@ const interaction = new Interaction(world, camera, scene, {
   onBowRelease: (chargeSec) => gamemodes?.bowRelease(chargeSec) ?? false,
   onConsumeItem: (id) => (id === BLOCK.GOLDEN_APPLE ? (gamemodes?.eatStart() ?? false) : false),
   onEatRelease: (chargeSec) => gamemodes?.eatRelease(chargeSec) ?? false,
+  canPlaceAt: (x, y, z) => gamemodes?.canPlaceAt(x, y, z) ?? true,
   getBreakSpeed: () => gamemodes?.breakSpeed?.() ?? 1,
   getSelectedBlock: () => hotbarBlocks[selectedSlot],
   getFacingDir: () => dirFromYaw(player.yaw),

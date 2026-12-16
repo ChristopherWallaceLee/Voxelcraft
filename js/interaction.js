@@ -646,6 +646,8 @@ export class Interaction {
     const existing = this._getBlock(tx, ty, tz);
     const existingDef = existing != null ? BLOCK_DEFS[existing] : undefined;
     if (existing != null && existing !== BLOCK.AIR && existing !== BLOCK.WATER && !existingDef?.replaceable) return false;
+    // Protected cells (hill doorways): can't place blocks in the entrances.
+    if (typeof this.opts?.canPlaceAt === 'function' && this.opts.canPlaceAt(tx, ty, tz) === false) return false;
 
     const player = this.opts?.player ?? this.player ?? null;
     let phasePlace = false;
