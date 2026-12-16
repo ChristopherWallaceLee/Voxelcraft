@@ -1035,7 +1035,7 @@ export class GameModes {
     bot.hp -= a.dmg;
     try {
       const len = Math.hypot(a.vel.x, a.vel.z) || 1;
-      bot.vel.x += (a.vel.x / len) * 11; bot.vel.z += (a.vel.z / len) * 11; bot.vel.y = Math.max(bot.vel.y, 7.5); // same KB as a normal hit, stackable
+      bot.vel.x += (a.vel.x / len) * 4; bot.vel.z += (a.vel.z / len) * 4; bot.vel.y = Math.max(bot.vel.y, 2.5); // arrows: less KB, stackable
     } catch {}
     if (bot.hp <= 0) this._killBot(bot, 'arrow');
   }
@@ -1064,7 +1064,7 @@ export class GameModes {
             this.health > 0 && this.respawnTimer <= 0) {
           if (this._arrowHitsBox(a.pos, this._playerPosVec())) {
             const fp = a.pos.clone();
-            fp.kbPower = 11; fp.kbVy = 7.5; fp.sprint = false; fp.crit = false; // same KB as a normal hit
+            fp.kbPower = 4; fp.kbVy = 2.5; fp.arrow = true; fp.sprint = false; fp.crit = false; // arrows: less KB
             this.applyHit(a.dmg, fp);
             dead = true; break;
           }
@@ -1074,7 +1074,7 @@ export class GameModes {
             if (this._arrowHitsBox(a.pos, rc.pos)) {
               this._send('hit', {
                 targetId: rc.id, dmg: a.dmg, fromTeam: this.localTeam, sprint: false,
-                arrow: true, kbPower: 11, kbVy: 7.5, // same KB as a normal hit
+                arrow: true, kbPower: 4, kbVy: 2.5, // arrows: less KB
                 fx: a.pos.x, fy: a.pos.y, fz: a.pos.z,
               });
               dead = true; break;
@@ -1151,11 +1151,14 @@ export class GameModes {
     if (!this.active || this.ended || this.eliminated || this.respawnTimer > 0 || this.health <= 0) return false;
     const amount = Number(dmg) || 0;
     if (amount <= 0) return false;
-    // Hurt immunity (MC: 10 ticks = 0.5s) blocks DAMAGE, but knockback
+    // Hurt immunity (MC: 10 ticks = 0.5s) blocks melee DAMAGE, but knockback
     // still lands and STACKS additively on top of KB already in flight.
-    const immune = (this._hurtCd || 0) > 0;
+    // Arrows bypass immunity entirely and never start it: an arrow hit does
+    // not count as one of your 2 hits per second.
+    const isArrow = !!(fromPos && fromPos.arrow);
+    const immune = !isArrow && (this._hurtCd || 0) > 0;
     if (!immune) {
-      this._hurtCd = 0.5;
+      if (!isArrow) this._hurtCd = 0.5; // arrows don't start immunity
       // Absorption (golden apple) soaks damage before real health.
       let remaining = amount;
       if ((this.absorption || 0) > 0) {
@@ -1433,6 +1436,7 @@ export class GameModes {
           fp.crit = !!data.crit;
           if (Number.isFinite(data.kbPower)) fp.kbPower = Number(data.kbPower);
           if (Number.isFinite(data.kbVy)) fp.kbVy = Number(data.kbVy);
+          fp.arrow = !!data.arrow;
           this.applyHit(data.dmg !== undefined ? data.dmg : 2, fp);
         }
         break;
