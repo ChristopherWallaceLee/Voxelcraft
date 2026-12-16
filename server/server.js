@@ -46,6 +46,9 @@ const events = [];         // last 50 events [{type,data}]
 const redstates = new Map(); // "compMode:x,y,z" -> {t,kind,x,y,z,mode}
 
 const server = http.createServer((req, res) => {
+  // The game page (different origin, esp. on Render) polls /status.json —
+  // without CORS the browser blocks it and the PIN field/room panel never show.
+  res.setHeader('Access-Control-Allow-Origin', '*');
   if (req.url === '/status.json') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({
