@@ -565,7 +565,9 @@ function closeChat(sendMsg) {
   chatInput.classList.add("hidden");
   chatInput.blur();
   if (sendMsg && text) {
-    addChatMessage(mp?.name || lastName || "Player", text, true);
+    // Slash commands are never echoed/displayed as chat (the relay handles
+    // them privately — replies, when successful, come back as SERVER chat).
+    if (!text.startsWith("/")) addChatMessage(mp?.name || lastName || "Player", text, true);
     if (mp?.connected) mp.sendChat(text);
   }
   relockPointer();
@@ -638,6 +640,7 @@ async function connectMultiplayer() {
   const savedName = localStorage.getItem("voxelcraft-name") || "";
   const inputName = $("#player-name")?.value?.trim() || "";
   const name = inputName || savedName || lastName || `Player${Math.floor(Math.random() * 900 + 100)}`;
+  const pin = $("#pin-input")?.value?.trim() || "";
   localStorage.setItem("voxelcraft-name", name);
   lastWsUrl = wsUrl;
   lastName = name;
@@ -650,10 +653,11 @@ async function connectMultiplayer() {
   const urlsToTry = autoLocal ? [...new Set(["ws://localhost:3100/ws", wsUrl])] : [wsUrl];
   for (const url of urlsToTry) {
     try {
-      welcome = await mp.connect(url, name, autoLocal ? 6000 : undefined);
+      welcome = await mp.connect(url, name, autoLocal ? 6000 : undefined, pin);
       lastWsUrl = url;
       break;
     } catch (err) {
+      if (err && err.denied) throw err; // whitelist/PIN denial: show reason, no fallback
       lastErr = err;
     }
   }
@@ -681,6 +685,37 @@ async function connectMultiplayer() {
   return true;
 }
 
+// Menu room panel: PIN field + whitelist status from the relay's
+// /status.json (booleans/names only — the PIN code is never sent here).
+function relayHttpBase() {
+  const mpParam = new URLSearchParams(location.search).get("mp");
+  const isLocalHost = location.hostname === "localhost" || location.hostname === "127.0.0.1";
+  const raw = mpParam || DEFAULT_WS_URL || (isLocalHost ? "ws://localhost:3100/ws" : "");
+  if (!raw) return null;
+  return raw.replace(/^wss:/, "https:").replace(/^ws:/, "http:").replace(/\/ws\/?$/, "");
+}
+async function pollRoomStatus() {
+  const base = relayHttpBase();
+  if (!base) return;
+  try {
+    const r = await fetch(base + "/status.json", { cache: "no-store" });
+    if (!r.ok) return;
+    const st = await r.json();
+    const pinInput = $("#pin-input");
+    if (pinInput) pinInput.style.display = st.pinEnabled ? "block" : "none";
+    const statusEl = $("#room-status");
+    if (statusEl) {
+      const names = (st.players || []).join(", ");
+      statusEl.textContent =
+        `🎮 ${st.playerCount || 0} online${names ? " — " + names : ""}` +
+        (st.whitelistEnabled ? "\n🔒 Whitelist ON — only listed players can join" : "") +
+        (st.pinEnabled ? "\n🔒 Room PIN required" : "");
+    }
+  } catch { /* relay not reachable yet */ }
+}
+pollRoomStatus();
+setInterval(pollRoomStatus, 3000);
+
 // ------------------------------------------------------------
 // 7. UI Buttons
 $("#play-btn").addEventListener("click", async (e) => {
@@ -692,7 +727,9 @@ $("#play-btn").addEventListener("click", async (e) => {
     await connectMultiplayer(); // no-op (false) in single-player mode
   } catch (err) {
     console.warn("[mp] connect failed:", err);
-    flashSelectedLabel("Multiplayer connect failed — press Play to retry");
+    flashSelectedLabel(err && err.denied ? String(err.message).slice(0, 90) : "Multiplayer connect failed — press Play to retry");
+    const statusEl = $("#room-status");
+    if (statusEl && err && err.denied) statusEl.textContent = String(err.message);
     btn.disabled = false;
     btn.textContent = oldText;
     return;

@@ -91,7 +91,7 @@ export class Multiplayer {
 
   // Connect (with retries while a sleeping free host spins up) and resolve
   // with the server's welcome message: {id, seed, players, edits}.
-  async connect(url, name, timeoutMs = 150000) {
+  async connect(url, name, timeoutMs = 150000, pin = '') {
     this.name = name;
     const deadline = Date.now() + timeoutMs;
     let lastErr = null;
@@ -99,8 +99,9 @@ export class Multiplayer {
       try {
         // Generous per-attempt window: a sleeping free host holds the
         // connection while it spins up (~1 min), so don't abort early.
-        return await this._attempt(url, name, Math.min(45000, deadline - Date.now()));
+        return await this._attempt(url, name, Math.min(45000, deadline - Date.now()), pin);
       } catch (e) {
+        if (e && e.denied) throw e; // whitelist/PIN denial: show it, don't retry
         lastErr = e;
         await new Promise((r) => setTimeout(r, 2000)); // server may be waking up
       }
@@ -108,7 +109,7 @@ export class Multiplayer {
     throw lastErr || new Error('connect timeout');
   }
 
-  _attempt(url, name, timeoutMs) {
+  _attempt(url, name, timeoutMs, pin = '') {
     return new Promise((resolve, reject) => {
       const ws = new WebSocket(url);
       this.ws = ws;
@@ -120,7 +121,7 @@ export class Multiplayer {
       ws.onerror = () => { cleanup(); reject(new Error('ws error')); };
       ws.onclose = () => { cleanup(); reject(new Error('ws closed')); };
       ws.onopen = () => {
-        ws.send(JSON.stringify({ t: 'join', name }));
+        ws.send(JSON.stringify({ t: 'join', name, pin: pin || '' }));
       };
       ws.onmessage = (ev) => {
         let msg;
@@ -131,6 +132,11 @@ export class Multiplayer {
           this.connected = true;
           this._attachLiveHandlers(ws);
           resolve(msg);
+        } else if (msg.t === 'denied') {
+          cleanup();
+          const deniedErr = new Error(msg.reason || 'Join denied');
+          deniedErr.denied = true;
+          reject(deniedErr);
         } else if (msg.t === 'error') {
           cleanup();
           reject(new Error(msg.message || 'server error'));
