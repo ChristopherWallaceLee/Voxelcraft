@@ -71,6 +71,8 @@ export class Player {
     this.vel.set(0, 0, 0);
     this.kbX = 0; this.kbZ = 0; this._lastKbX = 0; this._lastKbZ = 0;
     this._phaseBlock = null;
+    this._height = PLAYER_HEIGHT;
+    this._eyeH = EYE_HEIGHT;
   }
 
   // Minecraft-style knockback: horizontal impulse (blocks/sec) that decays
@@ -157,7 +159,17 @@ export class Player {
     const space = this.keys.has('Space');
     const grounded = this.onGround;
     this.crouching = shift && !this.fly;
-    this._height = this._effHeight(); // crouch hitbox height this step
+    // Smooth crouch: hitbox height + eye height ease toward their targets
+    // (~0.15s) instead of snapping instantly.
+    {
+      const targetH = this._effHeight();
+      const k = 1 - Math.exp(-14 * dt);
+      const curH = this._height || PLAYER_HEIGHT;
+      this._height = curH + (targetH - curH) * k;
+      const targetEye = (this.crouching && !this.fly) ? 1.27 : EYE_HEIGHT;
+      const curEye = this._eyeH || EYE_HEIGHT;
+      this._eyeH = curEye + (targetEye - curEye) * k;
+    }
     // Sprint only while actually moving forward (MC rule); F toggles it.
     // Drawing a bow slows you to crouch speed and cancels sprint.
     this.sprinting = !!(this.sprintOn && this.keys.has('KeyW') && !shift && !this.fly && !this.bowSlow);
@@ -316,14 +328,14 @@ export class Player {
     // only stop the fall far below so the position stays finite.
     this.pos.y = Math.max(-20, this.pos.y);
 
-    const eyeH = (this.crouching && !this.fly) ? 1.27 : EYE_HEIGHT; // crouch lowers the camera
+    const eyeH = this._eyeH || EYE_HEIGHT; // smoothed crouch eye height
     this.camera.position.set(this.pos.x, this.pos.y + eyeH, this.pos.z);
     this.camera.rotation.set(this.pitch, this.yaw, 0);
   }
 
   getEyePosition(out) {
     const o = out || new THREE.Vector3();
-    const eyeH = (this.crouching && !this.fly) ? 1.27 : EYE_HEIGHT;
+    const eyeH = this._eyeH || EYE_HEIGHT;
     return o.set(this.pos.x, this.pos.y + eyeH, this.pos.z);
   }
 

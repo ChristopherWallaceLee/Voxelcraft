@@ -832,7 +832,7 @@ export class GameModes {
     if (this.mode === 'bridge' && (!this.bridgeStarted || (this._pointCountdown || 0) > 0)) return false;
     const pp = this._playerPosVec();
     const eye = pp.clone();
-    eye.y += (this.player && this.player.crouching && !this.player.fly) ? 1.27 : 1.62;
+    eye.y += (this.player && this.player._eyeH) ? this.player._eyeH : ((this.player && this.player.crouching && !this.player.fly) ? 1.27 : 1.62);
     const fwd = this._forward();
     // Only the sword does good damage: sword = 2 hearts (4 HP, +shop upgrades),
     // anything else held (wool/blocks/hand) = half a heart (1 HP).
@@ -988,7 +988,7 @@ export class GameModes {
     const dmg = 1 + (4 - 1) * f; // HP: 1 (half heart) -> 4 (2 hearts)
     const pp = this._playerPosVec();
     const origin = pp.clone();
-    origin.y += (this.player && this.player.crouching && !this.player.fly) ? 1.27 : 1.62;
+    origin.y += (this.player && this.player._eyeH) ? this.player._eyeH : ((this.player && this.player.crouching && !this.player.fly) ? 1.27 : 1.62);
     const dir = this._forward();
     origin.addScaledVector(dir, 0.6);
     const vel = dir.clone().multiplyScalar(speed);
