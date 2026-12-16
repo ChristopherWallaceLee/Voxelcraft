@@ -11,7 +11,7 @@ const PITCH_MAX = 1.55;
 // per tick Vy = (Vy - 0.08) * 0.98  =>  drag k=0.404/s, terminal fall -89 b/s.
 const GRAVITY = 36;
 const MAX_FALL = -89;
-const JUMP = 7.4; // slower jump (with reduced gravity while rising, see below)
+const JUMP = 6.6; // slower jump (with reduced gravity while rising, see below)
 const ACCEL = 8;
 
 export class Player {
@@ -247,7 +247,7 @@ export class Player {
       // rising from a jump gravity is reduced (slower, floatier arc);
       // knockback rises use full gravity so KB heights are unchanged.
       if (Math.abs(this.vel.y) < 0.1) this.vel.y = 0; // momentum cutoff
-      const gEff = (this._jumpRising && this.vel.y > 0) ? GRAVITY * 0.7 : GRAVITY;
+      const gEff = (this._jumpRising && this.vel.y > 0) ? GRAVITY * 0.5 : GRAVITY; // slower rise
       this.vel.y += (-gEff - 0.404 * this.vel.y) * dt;
       this.vel.y = Math.max(MAX_FALL, this.vel.y);
       if (this.vel.y <= 0) this._jumpRising = false;
