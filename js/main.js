@@ -331,6 +331,29 @@ function onPick(blockId) {
 
 // ------------------------------------------------------------
 // 6. Player + Interaction
+// Placement guard: a cell intersecting any OTHER player's hitbox (remote
+// players by latest synced position, bots by theirs) can't be built into.
+function cellOccupiedByAnyone(x, y, z) {
+  const hit = (px, py, pz, h) =>
+    x < px + 0.3 && x + 1 > px - 0.3 && y < py + h && y + 1 > py && z < pz + 0.3 && z + 1 > pz - 0.3;
+  try {
+    if (mp && mp.players && typeof mp.players.forEach === 'function') {
+      let found = false;
+      mp.players.forEach((e) => {
+        if (found || !e || !e.target) return;
+        if (hit(e.target.x, e.target.y, e.target.z, e.crouch ? 1.5 : 1.8)) found = true;
+      });
+      if (found) return true;
+    }
+    if (gamemodes && gamemodes.bots) {
+      for (const b of gamemodes.bots) {
+        if (b && b.hp > 0 && !(b.respawn > 0) && b.pos && hit(b.pos.x, b.pos.y, b.pos.z, 1.8)) return true;
+      }
+    }
+  } catch {}
+  return false;
+}
+
 const player = new Player(camera, world);
 const interaction = new Interaction(world, camera, scene, {
   player,
@@ -342,6 +365,7 @@ const interaction = new Interaction(world, camera, scene, {
   onConsumeItem: (id) => (id === BLOCK.GOLDEN_APPLE ? (gamemodes?.eatStart() ?? false) : false),
   onEatRelease: (chargeSec) => gamemodes?.eatRelease(chargeSec) ?? false,
   canPlaceAt: (x, y, z) => gamemodes?.canPlaceAt(x, y, z) ?? true,
+  cellOccupiedByPlayer: (x, y, z) => cellOccupiedByAnyone(x, y, z),
   getBreakSpeed: () => gamemodes?.breakSpeed?.() ?? 1,
   getSelectedBlock: () => hotbarBlocks[selectedSlot],
   getFacingDir: () => dirFromYaw(player.yaw),

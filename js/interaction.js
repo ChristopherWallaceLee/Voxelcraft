@@ -233,11 +233,13 @@ export class Interaction {
   }
 
   _leftPress() {
+    this._refreshTarget(); // act on the crosshair block NOW, not last frame's
     this._mouseDown = true;
     this._startBreaking();
   }
 
   _rightPress() {
+    this._refreshTarget();
     // Bow draw takes priority over placing/using: hold RMB (or '.') to pull back.
     if (typeof this.opts?.onBowDown === 'function' && this.opts.onBowDown() === true) {
       this._bowCharging = true;
@@ -534,13 +536,15 @@ export class Interaction {
     return null;
   }
 
-  update(dt = 1/60) {
+  // Refresh the raycast target from the live camera. Called every frame by
+  // update(), and synchronously on click press so clicks act on the block
+  // under the crosshair NOW instead of last frame's target (faster clicks).
+  _refreshTarget() {
     if (!this.camera) {
       this.current = null;
       if (this.highlight) this.highlight.visible = false;
       this._cancelBreaking();
-      this._updateParticles(dt);
-      return null;
+      return false;
     }
 
     const player = this.opts?.player ?? this.player ?? null;
@@ -562,8 +566,7 @@ export class Interaction {
       this.current = null;
       if (this.highlight) this.highlight.visible = false;
       this._cancelBreaking();
-      this._updateParticles(dt);
-      return null;
+      return false;
     }
 
     const maxDist = this.opts?.maxDist ?? this.maxDist ?? 6;
@@ -574,6 +577,14 @@ export class Interaction {
       this.highlight.visible = true;
     } else if (this.highlight) {
       this.highlight.visible = false;
+    }
+    return true;
+  }
+
+  update(dt = 1/60) {
+    if (!this._refreshTarget()) {
+      this._updateParticles(dt);
+      return null;
     }
 
     // Hold-to-swing/break: while LMB is held and no block break is in
@@ -648,6 +659,9 @@ export class Interaction {
     if (existing != null && existing !== BLOCK.AIR && existing !== BLOCK.WATER && !existingDef?.replaceable) return false;
     // Protected cells (hill doorways): can't place blocks in the entrances.
     if (typeof this.opts?.canPlaceAt === 'function' && this.opts.canPlaceAt(tx, ty, tz) === false) return false;
+
+    // Never place a block inside another player's hitbox.
+    if (typeof this.opts?.cellOccupiedByPlayer === 'function' && this.opts.cellOccupiedByPlayer(tx, ty, tz)) return false;
 
     const player = this.opts?.player ?? this.player ?? null;
     let phasePlace = false;
